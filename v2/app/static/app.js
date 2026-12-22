@@ -130,9 +130,26 @@ function merkSeite() {
   const L = M.filter((m) => m.w);
   return `<main class="roll" id="roll"><div class="inhalt"><h1>Als Nächstes drucken</h1>${L.length ? '' : '<p>Hier landet, was du drucken willst. Öffne ein Modell und tippe auf „Will ich drucken“.</p>'}</div><div class="liste">${L.map(reihe).join('')}</div></main>`;
 }
+// Vorschläge können in der Adresse stecken: #vorschlag=<base64url von deflate-raw von [[Ordner, Name, Bereich, Art, Begründung]]>
+let post = [];
+async function postLesen() {
+  const k = location.hash.match(/^#vorschlag=([\w-]+)$/)?.[1]; if (!k) return;
+  history.replaceState(null, '', location.pathname);
+  try {
+    const roh = Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    const L = JSON.parse(await new Response(new Blob([roh]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text());
+    post = L.filter((x) => Array.isArray(x) && x.length === 5 && x.every((t) => typeof t === 'string'));
+    Object.assign(S, { tab: 'klaeren', offen: null, teile: null, blatt: false });
+    if (M.length) malen();
+  } catch { sag('Der Link ist unvollständig'); }
+}
+addEventListener('hashchange', postLesen);
+const istSicher = (m) => m.c === '?' && m.v && !m.vt.startsWith('Unsicher');
+const offenePost = () => post.map((x) => [M.find((m) => m.o === x[0] && m.c === '?' && !m.v), x]).filter(([m]) => m);
 function klaerenSeite() {
-  const L = M.filter((m) => m.c === '?'), sicher = L.filter((m) => m.v);
+  const L = M.filter((m) => m.c === '?'), sicher = L.filter(istSicher), post = offenePost();
   return `<main class="roll" id="roll"><div class="inhalt"><h1>Zu klären</h1><p>${L.length ? 'Neue und unklare Sachen. Tippe an, wohin sie gehören. Die Dateien selbst bleiben, wo sie sind.' : 'Alles einsortiert.'}</p>
+${post.length ? `<article class="karte"><div class="in"><div class="kopfz"><h2>${zahl(post.length, 'Vorschlag', 'Vorschläge')} im Link</h2><small>Trägt Namen und passende Einordnung als Vorschlag ein. Einsortiert wird erst, wenn du zustimmst.</small></div>${knopf('post', 'Vorschläge eintragen', 'breit ak')}</div></article>` : ''}
 ${sicher.length > 1 ? knopf('alle-v', `Alle ${sicher.length} Vorschläge übernehmen`, 'breit ak') : ''}
 <div class="karten">${L.map((m) => `<article class="karte"><button data-a="auf" data-i="${m.i}" aria-label="${h(m.n)} ansehen">${bild(m)}</span></button><div class="in"><div class="kopfz"><h2>${h(m.n)}</h2><small>${h(m.vt || zahl(m.f, 'Datei', 'Dateien'))}</small></div>
 ${m.v ? knopf('ort', 'Stimmt: ' + h(m.v.filter((x) => x !== 'Sonstiges').join(' › ')), 'breit hell', { i: m.i, c: m.v[0], g: m.v[1] || 'Sonstiges' }) : ''}
@@ -251,7 +268,12 @@ const TUN = {
   d: (d) => versuch(async () => { await setze(S.offen, { d: d.d }); malen(); }),
   stich: (d) => { Object.assign(S, { q: d.t, cat: '', grp: '', f: {}, tab: 'modelle', offen: null, teile: null, n: 48 }); malen(); },
   ort: (d) => versuch(() => einsortieren([[+d.i, d.c, d.g]], `Einsortiert unter ${d.c}`)),
-  'alle-v': () => versuch(() => { const L = M.filter((m) => m.c === '?' && m.v).map((m) => [m.i, m.v[0], m.v[1] || 'Sonstiges']); return einsortieren(L, `${L.length} Einträge einsortiert`); }),
+  'alle-v': () => versuch(() => { const L = M.filter(istSicher).map((m) => [m.i, m.v[0], m.v[1] || 'Sonstiges']); return einsortieren(L, `${L.length} Einträge einsortiert`); }),
+  post: () => versuch(async () => {
+    const L = offenePost();
+    for (const [m, [, n, c, g, vt]] of L) await setze(m.i, { n, v: [c, g], vt });
+    malen(); sag(`${zahl(L.length, 'Vorschlag', 'Vorschläge')} eingetragen`);
+  }),
   teile: (d) => { S.teile = +d.i; S.tq = d.q || ''; S.tg = ''; tiefer(); ueber(); },
   'teil-auf': (d) => { S.teile = +d.i; S.tq = S.q; S.tg = ''; S.wahl.add(+d.p); tiefer(); ueber(); },
   t: (d, el) => { const p = +d.p; S.wahl.has(p) ? S.wahl.delete(p) : S.wahl.add(p); el.setAttribute('aria-pressed', S.wahl.has(p)); teileFuss(); },
@@ -301,4 +323,4 @@ async function takt() {
   } catch (e) { if (!M.length) $('#app').innerHTML = '<p class="laedt">PrintVault ist gerade nicht erreichbar.</p>'; }
   clearTimeout(takt.u); takt.u = setTimeout(takt, info.liest || !M.length ? 3000 : info.teile?.[0] < info.teile?.[1] ? 15000 : 60000);
 }
-takt();
+postLesen().then(takt);

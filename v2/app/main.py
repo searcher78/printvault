@@ -6,6 +6,7 @@ Der Dateiordner wird nur gelesen. Alles, was man in der Oberfläche ändert
 import asyncio
 import contextlib
 import gzip
+import hashlib
 import heapq
 import io
 import json
@@ -447,7 +448,13 @@ def paket_laden(req):
 
 
 def start(req):
-    return FileResponse(os.path.join(HIER, "static", "index.html"), headers={"Cache-Control": "no-cache"})
+    # Fassung an die Dateien hängen, sonst zeigt Safari nach einem Update noch die alte Oberfläche
+    with open(os.path.join(HIER, "static", "index.html"), encoding="utf-8") as f:
+        html = f.read()
+    for n in ("app.js", "style.css"):
+        with open(os.path.join(HIER, "static", n), "rb") as f:
+            html = html.replace(f"static/{n}", f"static/{n}?v={hashlib.sha1(f.read()).hexdigest()[:10]}")
+    return Response(html, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
 
 async def fehler(req, e):
