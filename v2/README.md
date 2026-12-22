@@ -5,7 +5,8 @@ Weboberfläche für eine geordnete 3D-Druck-Sammlung, für Browser und Handy. L�
 - Ein Set ist eine Kachel. Einzelne Teile lassen sich mit Bild auswählen und zusammen laden.
 - Vorschaubilder entstehen selbst: mitgeliefertes Foto, Bild aus der 3MF, zusammengebautes Modell oder die vier größten Teile. STL, OBJ, 3MF, STEP sowie die Bilder in CTB und GOO.
 - Teile werden aus den Dateinamen nach Körperteil, Figur und Nummer sortiert. Mit und ohne Stützen gilt als ein Teil.
-- Der Dateiordner wird **nur gelesen**. Einordnung, Namen, Merkliste und eigene Fotos stehen in `/data`.
+- Eingang (optional): Archive (ZIP, RAR, 7z, mehrteilig) werden entpackt, neue Modelle anhand der vorhandenen Ordnung einsortiert oder vorgeschlagen, Dateien lassen sich im Browser hinzufügen.
+- Der Dateiordner wird **nur gelesen**, geschrieben wird allein in `00_Eingang`, wenn er unter `/eingang` eingebunden ist. Einordnung, Namen, Merkliste und eigene Fotos stehen in `/data`.
 
 ## Start
 
@@ -13,6 +14,8 @@ Weboberfläche für eine geordnete 3D-Druck-Sammlung, für Browser und Handy. L�
 docker run -d --name printvault2 --restart unless-stopped -p 8766:8000 \
   -v /pfad/zur/sammlung:/files:ro -v /pfad/fuer/daten:/data ghcr.io/searcher78/printvault:v2
 ```
+
+Für den Eingang zusätzlich `-v /pfad/zur/sammlung/00_Eingang:/eingang`. Ein Archiv wird nach dem Entpacken gelöscht, aber erst, wenn 7-Zip fehlerfrei fertig ist und Anzahl und Größe der Dateien stimmen.
 
 Danach `http://<server>:8766` öffnen. Es gibt keine Anmeldung, also nur im eigenen Netz betreiben.
 
@@ -24,7 +27,7 @@ Danach `http://<server>:8766` öffnen. Es gibt keine Anmeldung, also nur im eige
 
 ## Ordner
 
-`Bereich/Art/Modell/…` oder `Bereich/Modell/…`. Was in `00_Eingang` oder `_Prüfen` liegt, erscheint unter „Zu klären“, `_Duplikate` wird übersprungen.
+`Bereich/Art/Modell/…` oder `Bereich/Modell/…`. Was in `00_Eingang` oder `_Prüfen` liegt, erscheint unter „Zu klären“, `_Duplikate` wird übersprungen. Neues aus dem Eingang wird nur in der Datenbank einsortiert, die Dateien bleiben liegen.
 
 ## Entwickeln
 

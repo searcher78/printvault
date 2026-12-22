@@ -7,7 +7,7 @@ from teile import CAD, IMAGE, MESH, SLICER, STRUKTUR, SUP, UNSUP, ext, nat, stue
 BEREICHE = {"Miniaturen": "Miniaturen", "Cosplay": "Cosplay", "Deko und Spielzeug": "Deko", "Funktional": "Funktional",
             "Druckplatten (Resin-Stick)": "Druckplatten"}
 OFFEN = ("00_Eingang", "_Prüfen")          # erscheint unter „Zu klären“
-IGNORIERT = ("_Duplikate",)
+IGNORIERT = ("_Duplikate", "00_Eingang/_Duplikate")
 ARTEN = {  # bekannte Zwischenordner; neue werden an ihrem Inhalt erkannt
     "Miniaturen": "Space Marines|Chaos|Orks|Necrons|Tau|Tyraniden|Adeptus Custodes|Adeptus Mechanicus|Star Wars|Halo|Fantasy|Comics und Filme|Bases und Gelände",
     "Cosplay": "Warhammer 40k|Star Wars|Games und Filme|Zubehör",
@@ -50,6 +50,12 @@ def modellpfad(rel, direkt, kinder):
     p = rel.split("/")
     if p[0] in IGNORIERT:
         return None
+    if p[0] == "00_Eingang" and len(p) > 3 and "/".join(p[:2]) not in direkt:
+        # Monatspaket: mehrere Unterordner, die jeder für sich wie ein fertiges Set aufgebaut sind
+        k = kinder.get("/".join(p[:2]), ())
+        sets = [x for x in k if any(STRUKTUR.match(y) or SUP.search(y) or UNSUP.search(y) for y in kinder.get("/".join(p[:2] + [x]), ()))]
+        if len(sets) > 1 and len(sets) * 2 >= len(k) and not any(STRUKTUR.match(x) or SUP.search(x) or UNSUP.search(x) for x in k):
+            return "/".join(p[:3]), "?", ""
     if p[0] in OFFEN:
         return "/".join(p[:2]), "?", ""
     if len(p) == 1:

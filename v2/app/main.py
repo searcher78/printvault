@@ -15,26 +15,31 @@ import multiprocessing
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import threading
 import time
 import zipfile
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.requests import ClientDisconnect
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+import lernen
 import scan
+from eingang import ERLAUBT, Eingang, frei, sauber
 from teile import IMAGE, MESH, ext
 
 FILES = os.getenv("FILES_DIR", "/files")
 DATA = os.getenv("DATA_DIR", "/data")
+EINGANG = os.getenv("EINGANG_DIR", "/eingang")
 KERNE = int(os.getenv("VORSCHAU_KERNE", "2"))
 ALLE = os.getenv("VORSCHAU_ALLE", "1") == "1"
 STUNDEN = float(os.getenv("EINLESEN_STUNDEN", "24"))
@@ -106,6 +111,7 @@ class Lager:
                             art[p["id"]] = "base"
                 self.dateien, self.modelle, self.art = D, {m["i"]: m for m in L}, art
                 self.gesperrt, self.zuletzt = zu, int(time.time())
+                self.einordnen()
                 self.version += 1
             self.planen()
             log.info("%d Dateien, %d Modelle in %.1f s eingelesen", len(D), len(L), time.time() - t)
@@ -113,6 +119,54 @@ class Lager:
             log.exception("Einlesen fehlgeschlagen")
         finally:
             self.liest = False
+
+    def einordnen(self):
+        """Neues im Eingang mit dem vergleichen, was schon einsortiert ist."""
+        namen, mid = {}, {}
+        for m in self.modelle.values():
+            for p in m["parts"]:
+                for v in p["v"]:
+                    mid[v[0]] = m["i"]
+            for f in m["img"]:
+                mid[f] = m["i"]
+        for f, i in mid.items():
+            namen.setdefault(i, []).append(self.dateien[f][0][len(self.modelle[i]["path"]):].lstrip("/") or os.path.basename(self.dateien[f][0]))
+        neu = [m for m in self.modelle.values() if m["path"].startswith("00_Eingang/") and not self.stand.get(m["i"], {}).get("c")]
+        for m in self.modelle.values():
+            m["vor"], m["doppelt"] = None, ""
+        if not neu:
+            return
+        kenn = lambda f: (os.path.basename(self.dateien[f][0]).lower(), self.dateien[f][1])
+        wo = {}
+        for f, i in mid.items():
+            wo.setdefault(kenn(f), set()).add(i)
+        frisch = {m["i"] for m in neu}
+        bsp = []
+        for m in self.modelle.values():
+            z = self.stand.get(m["i"], {})
+            c, g = z.get("c") or m["c"], z["g"] if "g" in z else m["g"]
+            if c not in ("?", "Druckplatten") and m["i"] in namen:
+                bsp.append(((c, g or "Sonstiges"), lernen.woerter(m, namen[m["i"]])))
+        lerner = lernen.Lerner(bsp)
+        for m in neu:
+            fs = [v[0] for p in m["parts"] for v in p["v"]]
+            z = {}
+            for f in fs:
+                for i in wo[kenn(f)]:
+                    if i != m["i"] and (i not in frisch or i < m["i"]):
+                        z[i] = z.get(i, 0) + 1
+            if z:
+                i = max(z, key=z.get)
+                if z[i] >= .8 * len(fs):
+                    m["doppelt"] = self.stand.get(i, {}).get("n") or self.modelle[i]["n"]
+            c, g, s1, s2, gut = lerner.fragen(lernen.woerter(m, namen.get(m["i"], [])))
+            if not gut or s1 < .7:
+                continue
+            warum = "Erkannt an: " + ", ".join(gut)
+            if s2 >= SICHER and not m["doppelt"] and "auto" not in self.stand.get(m["i"], {}):
+                self.setzen(m["i"], {"c": c, "g": g, "auto": int(time.time()), "vt": warum})
+            else:
+                m["vor"] = ([c, g if s2 >= .5 else "Sonstiges"], ("" if s1 >= .9 else "Unsicher. ") + warum)
 
     # ---------- Vorschaubilder
     def sig(self, f):
@@ -220,7 +274,8 @@ class Lager:
         return dict(i=m["i"], n=z.get("n") or m["n"], c=z.get("c") or m["c"], g=z["g"] if "g" in z else m["g"], by=m["by"], d=z.get("d") or m["d"],
                     f=m["f"], b=m["size"], s=m["s"], u=m["u"], x=m["x"], t=z.get("t", []), o=m["path"], p=len(m["parts"]),
                     cv=cover if isinstance(cover, int) and self.zeichenbar(cover) else 0, eigen=z.get("eigen", 0) if cover == "eigen" else 0,
-                    std=[f for f in m["cover"] if self.zeichenbar(f)], img=m["img"], w=z.get("w", 0), k=z.get("k", 0), v=z.get("v"), vt=z.get("vt", ""))
+                    std=[f for f in m["cover"] if self.zeichenbar(f)], img=m["img"], w=z.get("w", 0), k=z.get("k", 0), v=z.get("v") or (m.get("vor") or [None])[0],
+                    vt=z.get("vt") or (m.get("vor") or ["", ""])[1], a=z.get("auto", 0) if z.get("c") else 0, dp=m.get("doppelt", ""), e=int(m["path"].startswith("00_Eingang/")))
 
     def teile_json(self, m):
         return [[p["id"], p["n"], p["g"], p["fig"], [[f, e, s, g] for f, e, s, g in p["v"]], (self.vorschau.get(p["id"]) or (0, 0, None))[2]] for p in m["parts"]]
@@ -228,7 +283,7 @@ class Lager:
     def fortschritt(self):
         c = [f for m in self.modelle.values() for f in m["cover"] if self.zeichenbar(f)]
         t = [p["id"] for m in self.modelle.values() for p in m["parts"] if self.zeichenbar(p["id"])]
-        return dict(version=self.version, liest=self.liest, zuletzt=self.zuletzt, gesperrt=self.gesperrt[:50], dateien=len(self.dateien),
+        return dict(eingang=E.stand() if E else {"an": False}, version=self.version, liest=self.liest, zuletzt=self.zuletzt, gesperrt=self.gesperrt[:50], dateien=len(self.dateien),
                     cover=[sum(1 for f in c if self.fertig(f)), len(c)], teile=[sum(1 for f in t if self.fertig(f)), len(t)])
 
     def setzen(self, i, neu):
@@ -241,6 +296,8 @@ class Lager:
 
 
 L: Lager = None
+E: Eingang = None
+SICHER = .93  # ab dieser nachgemessenen Trefferquote wird ohne Rückfrage einsortiert
 
 
 def js(req, daten):
@@ -272,7 +329,9 @@ async def nur_json(req):
 
 
 def bibliothek(req):
-    return js(req, dict(version=L.version, m=[L.modell_json(m) for m in L.modelle.values()]))
+    with L.sperre:  # nicht mitten im Einlesen antworten
+        d = dict(version=L.version, m=[L.modell_json(m) for m in L.modelle.values()])
+    return js(req, d)
 
 
 def alle_teile(req):
@@ -351,7 +410,82 @@ async def neu_einlesen(req):
     await nur_json(req)
     if not L.liest:
         threading.Thread(target=L.einlesen, daemon=True).start()
+    E.fehler.clear()
+    E.los.set()
     return JSONResponse({"ok": True})
+
+
+async def hochladen(req):
+    """Eine Datei in den Eingang legen. Namen stehen prozentkodiert in den Kopfzeilen."""
+    if req.headers.get("x-printvault") != "1":
+        raise HTTPException(415)
+    if not E.an:
+        raise HTTPException(409, "Der Eingang ist noch nicht verbunden")
+    name, ordner = (unquote(req.headers.get(k, "")) for k in ("x-name", "x-ordner"))
+    name = sauber(name)
+    if ext(name) not in ERLAUBT and not re.search(r"\.(?:[rz]\d\d|(?:7z|zip|rar)\.\d{3})$", name, re.I):
+        raise HTTPException(400, f"Mit „{name}“ kann PrintVault nichts anfangen")
+    if int(req.headers.get("content-length") or 0) + 5_000_000_000 > shutil.disk_usage(EINGANG).free:
+        raise HTTPException(507, "Der Speicherplatz reicht nicht")
+    tmp = os.path.join(EINGANG, ".hochladen-" + secrets.token_hex(4))
+    E.offen += 1
+    try:
+        f = await run_in_threadpool(open, tmp, "wb")
+        try:
+            async for x in req.stream():
+                await run_in_threadpool(f.write, x)
+        finally:
+            await run_in_threadpool(f.close)
+        soll = req.headers.get("content-length")
+        if soll and os.path.getsize(tmp) != int(soll):
+            raise HTTPException(400, "Die Datei kam nicht vollständig an")
+        d = EINGANG
+        if ordner:
+            d = os.path.join(EINGANG, sauber(ordner))
+            os.makedirs(d, exist_ok=True)
+        ziel = frei(os.path.join(d, name))
+        os.rename(tmp, ziel)
+        for p, r in ((d, 0o777), (ziel, 0o666)):
+            with contextlib.suppress(OSError):
+                os.chmod(p, r)
+                os.chown(p, 99, 100)
+    except ClientDisconnect:
+        raise HTTPException(400, "Abgebrochen")
+    finally:
+        E.offen -= 1
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+        E.los.set()
+    return JSONResponse({"ok": True})
+
+
+async def doppelt(req):
+    """Ein Modell aus dem Eingang nach 00_Eingang/_Duplikate legen oder zurückholen. Gelöscht wird nichts."""
+    d = await nur_json(req)
+    if not E.an:
+        raise HTTPException(409, "Der Eingang ist noch nicht verbunden")
+    ab = os.path.join(EINGANG, "_Duplikate")
+    if d.get("zurueck"):
+        n, ziel = d["zurueck"], d.get("ziel")
+        if not (isinstance(n, str) and isinstance(ziel, str) and n == os.path.basename(n) and n not in ("", ".", "..")):
+            raise HTTPException(400, "Ungültiger Name")
+        teile = ziel.split("/")
+        if any(t in ("", ".", "..") or t.startswith(".") for t in teile) or os.path.lexists(os.path.join(EINGANG, ziel)):
+            raise HTTPException(400, "Ungültiges Ziel")
+        von, nach = os.path.join(ab, n), os.path.join(EINGANG, ziel)
+    else:
+        m = L.modelle.get(d.get("modell"))
+        if not m or not m["path"].startswith("00_Eingang/"):
+            raise HTTPException(400, "Das geht nur mit Neuem aus dem Eingang")
+        ziel = m["path"].split("/", 1)[1]
+        os.makedirs(ab, exist_ok=True)
+        von, nach = os.path.join(EINGANG, ziel), frei(os.path.join(ab, os.path.basename(ziel)))
+    try:
+        await run_in_threadpool(os.rename, von, nach)
+    except OSError:
+        raise HTTPException(409, "Der Ordner lässt sich nicht verschieben")
+    await run_in_threadpool(L.einlesen)
+    return JSONResponse({"name": os.path.basename(nach), "ziel": ziel})
 
 
 # ---------- Laden
@@ -463,19 +597,27 @@ async def fehler(req, e):
 
 @contextlib.asynccontextmanager
 async def leben(app):
-    global L
+    global L, E
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     L = Lager()
     threading.Thread(target=L.arbeiter, daemon=True).start()
 
+    def neues():
+        while L.liest:
+            time.sleep(.5)
+        L.einlesen()
+    E = Eingang(EINGANG, neues)
+
     async def takt():
         while True:
             await run_in_threadpool(L.einlesen)
+            E.los.set()
             await asyncio.sleep(max(STUNDEN, .1) * 3600)
     t = asyncio.create_task(takt())
     yield
     t.cancel()
-    L.ende = True
+    L.ende = E.ende = True
+    E.los.set()
     with L.neu:
         L.neu.notify_all()
 
@@ -488,6 +630,8 @@ app = Starlette(lifespan=leben, exception_handlers={HTTPException: fehler}, rout
     Route("/api/modell/{i:int}", aendern, methods=["POST"]),
     Route("/api/modell/{i:int}/foto", foto, methods=["POST"]),
     Route("/api/einlesen", neu_einlesen, methods=["POST"]),
+    Route("/api/hochladen", hochladen, methods=["POST"]),
+    Route("/api/doppelt", doppelt, methods=["POST"]),
     Route("/api/paket", paket, methods=["POST"]),
     Route("/bild/{f:int}.webp", bild),
     Route("/eigen/{i:int}.webp", eigenes_bild),

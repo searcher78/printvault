@@ -105,6 +105,7 @@ a.breit{display:grid;place-items:center;text-decoration:none;color:inherit}
 .toast{position:absolute;z-index:9;left:16px;right:16px;bottom:calc(76px + env(safe-area-inset-bottom));margin:0 auto;max-width:420px;padding:6px 6px 6px 16px;min-height:52px;border-radius:10px;background:var(--tx);color:var(--bg);display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:500}
 .toast button{min-width:44px;min-height:44px;padding:0 10px;font-weight:600;text-decoration:underline}
 .hinweis{margin:12px var(--pad) 0;padding:10px 14px;border-radius:10px;background:var(--fl);font-size:15px;color:#c9cdd1}
+.warn{color:#ffc278!important}progress{width:100%;height:6px;margin-top:8px;accent-color:var(--ak);display:block}
 @media(min-width:820px){
 :root{--pad:24px}
 .seite{display:flex}.unten,.nurschmal{display:none!important}

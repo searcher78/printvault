@@ -154,12 +154,52 @@ const offenePost = () => post.map(([o, n, c, g, vt]) => {
   if (m.c === '?') { if (!m.v) Object.assign(neu, { v: [c, g], vt }); } else if (m.c === c && m.g === 'Sonstiges' && g !== 'Sonstiges' && !vt.startsWith('Unsicher')) neu.g = g;
   return Object.keys(neu).length ? [m, neu] : null;
 }).filter(Boolean);
+function eingangTeil() {
+  const E = info.eingang || {}, seit = Date.now() / 1000 - 14 * 86400, A = M.filter((m) => m.a > seit).sort((a, b) => b.a - a.a).slice(0, 30);
+  if (!E.an) return '<p class="hinweis" style="margin:0">Der Eingang ist noch nicht verbunden. Neue Dateien erscheinen erst nach „Neu einlesen“, Archive werden nicht entpackt.</p>';
+  return `${knopf('dazu', 'Dateien hinzufügen', 'breit rand')}
+<div id="hoch" aria-live="polite"></div>${E.laeuft ? `<p class="hinweis" style="margin:0">Wird gerade entpackt: ${h(E.laeuft)}</p>` : ''}
+${E.fehler?.length ? `<div class="stapel"><h2>Nicht entpackt</h2>${E.fehler.map(([n, g]) => `<p class="hinweis" style="margin:0"><b>${h(n)}</b><br>${h(g)}</p>`).join('')}</div>` : ''}
+${A.length ? `<div><h2>Automatisch einsortiert</h2><small>Stimmt etwas nicht, öffne es und ändere die Einordnung. Daraus lernt PrintVault.</small><div class="liste" style="padding:0">${A.map(reihe).join('')}</div></div>` : ''}`;
+}
+let hoch = false, wahl;
+async function hochladen(D) {
+  if (hoch || !D.length) return;
+  // Mehrere lose Dateien gehören zusammen in einen Ordner, Archive bleiben für sich
+  const lose = D.filter((f) => !/\.(zip|rar|7z|[rz]\d\d|\d{3})$/i.test(f.name)), fehler = [];
+  let ordner = '';
+  if (lose.length > 1) ordner = lose[0].name.replace(/\.[^.]+$/, '').replace(/[\s_-]*(\d+|[a-z])$/i, '') || 'Neue Dateien';
+  hoch = true;
+  const alle = D.reduce((s, f) => s + f.size, 0) || 1; let da = 0;
+  const zeig = (n, x) => { const e = $('#hoch'); if (e) e.innerHTML = `<p class="hinweis" style="margin:0">${n} von ${D.length} wird übertragen, ${Math.floor((da + x) / alle * 100)} % <progress max="1" value="${(da + x) / alle}"></progress></p>`; };
+  const warnen = (e) => e.preventDefault(); addEventListener('beforeunload', warnen);
+  for (const [n, f] of D.entries()) {
+    zeig(n + 1, 0);
+    try {
+      await new Promise((ja, nein) => {
+        const x = new XMLHttpRequest(); x.open('POST', 'api/hochladen');
+        x.setRequestHeader('Content-Type', 'application/octet-stream'); x.setRequestHeader('X-Printvault', '1'); x.setRequestHeader('X-Name', encodeURIComponent(f.name));
+        if (ordner && lose.includes(f)) x.setRequestHeader('X-Ordner', encodeURIComponent(ordner));
+        x.upload.onprogress = (e) => zeig(n + 1, e.loaded);
+        x.onload = () => { if (x.status === 200) return ja(); let t = ''; try { t = JSON.parse(x.responseText).fehler; } catch { /* kein JSON */ } nein(new Error(t || 'Der Server hat abgelehnt')); };
+        x.onerror = () => nein(new Error('Verbindung unterbrochen')); x.send(f);
+      });
+    } catch (e) { fehler.push(`${f.name}: ${e.message}`); }
+    da += f.size;
+  }
+  removeEventListener('beforeunload', warnen); hoch = false;
+  const e = $('#hoch'); if (e) e.innerHTML = fehler.length ? fehler.map((t) => `<p class="hinweis warn" style="margin:0">${h(t)}</p>`).join('') : '<p class="hinweis" style="margin:0">Angekommen. In etwa einer Minute ist alles eingelesen.</p>';
+  warten = Date.now() + 180000; takt();
+}
+let warten = 0;
 function klaerenSeite() {
   const L = M.filter((m) => m.c === '?'), sicher = L.filter(istSicher), post = offenePost();
   return `<main class="roll" id="roll"><div class="inhalt"><h1>Zu klären</h1><p>${L.length ? 'Neue und unklare Sachen. Tippe an, wohin sie gehören. Die Dateien selbst bleiben, wo sie sind.' : 'Alles einsortiert.'}</p>
 ${post.length ? `<article class="karte"><div class="in"><div class="kopfz"><h2>${zahl(post.length, 'Vorschlag', 'Vorschläge')} im Link</h2><small>Trägt bessere Namen und die passende Einordnung ein. Was noch unsortiert ist, bestätigst du danach selbst.</small></div>${knopf('post', 'Vorschläge eintragen', 'breit ak')}</div></article>` : ''}
 ${sicher.length > 1 ? knopf('alle-v', `Alle ${sicher.length} Vorschläge übernehmen`, 'breit ak') : ''}
-<div class="karten">${L.map((m) => `<article class="karte"><button data-a="auf" data-i="${m.i}" aria-label="${h(m.n)} ansehen">${bild(m)}</span></button><div class="in"><div class="kopfz"><h2>${h(m.n)}</h2><small>${h(m.vt || zahl(m.f, 'Datei', 'Dateien'))}</small></div>
+${eingangTeil()}
+<div class="karten">${L.map((m) => `<article class="karte"><button data-a="auf" data-i="${m.i}" aria-label="${h(m.n)} ansehen">${bild(m)}</span></button><div class="in"><div class="kopfz"><h2>${h(m.n)}</h2><small>${h(m.vt || zahl(m.f, 'Datei', 'Dateien'))}</small>${m.dp ? `<small class="warn">Vermutlich schon vorhanden: ${h(m.dp)}</small>` : ''}</div>
+${m.dp && m.e && info.eingang?.an ? knopf('doppelt', 'Ist doppelt, zur Seite legen', 'breit rand', { i: m.i }) : ''}
 ${m.v ? knopf('ort', 'Stimmt: ' + h(m.v.filter((x) => x !== 'Sonstiges').join(' › ')), 'breit hell', { i: m.i, c: m.v[0], g: m.v[1] || 'Sonstiges' }) : ''}
 <div class="zwei">${REIHE.filter((c) => c !== m.v?.[0]).map((c) => knopf('ort', c, 'wahl', { i: m.i, c, g: 'Sonstiges' })).join('')}</div></div></article>`).join('')}</div></div></main>`;
 }
@@ -277,6 +317,11 @@ const TUN = {
   stich: (d) => { Object.assign(S, { q: d.t, cat: '', grp: '', f: {}, tab: 'modelle', offen: null, teile: null, n: 48 }); malen(); },
   ort: (d) => versuch(() => einsortieren([[+d.i, d.c, d.g]], `Einsortiert unter ${d.c}`)),
   'alle-v': () => versuch(() => { const L = M.filter(istSicher).map((m) => [m.i, m.v[0], m.v[1] || 'Sonstiges']); return einsortieren(L, `${L.length} Einträge einsortiert`); }),
+  dazu: () => { if (hoch) return sag('Es wird noch übertragen'); wahl = Object.assign(document.createElement('input'), { type: 'file', multiple: true }); wahl.onchange = () => hochladen([...wahl.files]); wahl.click(); },
+  doppelt: (d) => versuch(async () => {
+    const r = await api('api/doppelt', { modell: +d.i }); await nachladen(); malen();
+    sag('Liegt jetzt in „_Duplikate“ im Eingang', () => versuch(async () => { await api('api/doppelt', { zurueck: r.name, ziel: r.ziel }); await nachladen(); malen(); }));
+  }),
   post: () => versuch(async () => {
     const L = offenePost();
     for (const [m, neu] of L) await setze(m.i, neu);
@@ -316,19 +361,23 @@ function lauf() {
   const [a, b] = info.cover, [c, d] = info.teile;
   e.textContent = info.liest ? 'Ordner werden eingelesen …' : a < b ? `Vorschaubilder: ${a} von ${b}` : c < d ? `Bilder der Teile: ${c.toLocaleString('de-DE')} von ${d.toLocaleString('de-DE')}` : info.zuletzt ? 'Eingelesen: ' + new Date(info.zuletzt * 1000).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : '';
 }
+async function nachladen() {
+  const [b, t] = await Promise.all([api('api/bibliothek'), api('api/teile')]);
+  M = b.m; T = t; vorbereiten();
+}
 async function takt() {
   try {
     const n = await api('api/status'), masse = info.teile && n.teile[0] !== info.teile[0];
-    info = n;
+    const eAlt = JSON.stringify(info.eingang); info = n;
+    if (geladen === n.zuletzt + '' && !hoch && S.tab === 'klaeren' && !zurueckTiefe() && eAlt !== JSON.stringify(n.eingang)) malen();
     const k = n.zuletzt + '';
     if (k !== geladen) {
-      const [b, t] = await Promise.all([api('api/bibliothek'), api('api/teile')]);
-      M = b.m; T = t; geladen = k; vorbereiten();
+      await nachladen(); geladen = k;
       // nichts wegwerfen, was gerade getippt wird
-      if (!document.activeElement?.matches('input,select')) malen(); else if ($('#roll')) ergebnis();
+      if (!hoch && !document.activeElement?.matches('input,select')) malen(); else if ($('#roll')) ergebnis();
     } else if (masse && S.teile) { T = await api('api/teile'); }
     lauf();
   } catch (e) { if (!M.length) $('#app').innerHTML = '<p class="laedt">PrintVault ist gerade nicht erreichbar.</p>'; }
-  clearTimeout(takt.u); takt.u = setTimeout(takt, info.liest || !M.length ? 3000 : info.teile?.[0] < info.teile?.[1] ? 15000 : 60000);
+  clearTimeout(takt.u); takt.u = setTimeout(takt, info.liest || !M.length || info.eingang?.laeuft || Date.now() < warten ? 3000 : info.teile?.[0] < info.teile?.[1] ? 15000 : 60000);
 }
 postLesen().then(takt);
