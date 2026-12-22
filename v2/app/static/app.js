@@ -1,0 +1,304 @@
+// PrintVault 2: Oberfläche ohne Baukasten. Alle Texte laufen durch h(), nichts Fremdes landet roh im HTML.
+const $ = (s, w = document) => w.querySelector(s);
+const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const norm = (s) => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss');
+const DRUCK = { SLA: 'Resin (SLA)', FDM: 'Filament (FDM)' };
+const REIHE = ['Miniaturen', 'Cosplay', 'Deko', 'Funktional'];
+// deutsch und englisch meinen dasselbe
+const SYN = [['ork', 'orc'], ['helm', 'helmet'], ['kopf', 'kopfe', 'head'], ['schwert', 'klinge', 'sword', 'blade'], ['waffe', 'gewehr', 'rifle', 'gun', 'weapon'],
+  ['hand', 'hande'], ['arm', 'arme'], ['korper', 'torso', 'body', 'chest'], ['bein', 'beine', 'leg'], ['schraube', 'screw', 'bolt'], ['haken', 'hook'], ['halter', 'holder', 'mount'], ['klon', 'clone'], ['schild', 'shield'], ['flugel', 'wing']];
+const I = {
+  such: '<circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/>', liste: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+  kacheln: '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/>', filter: '<path d="M4 7h16M7 12h10M10 17h4"/>', merk: '<path d="M6 4h12v16l-6-4-6 4z"/>',
+  frage: '<path d="M9 9a3 3 0 1 1 4 2.8c-.7.3-1 .8-1 1.7v.5M12 18h.01"/>', rueck: '<path d="M15 5 8 12l7 7"/>', haken: '<path d="M5 12.5 10 17.5 19 7"/>',
+};
+const svg = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
+let M = [], T = {}, info = {}, geladen = '';
+const S = { tab: 'modelle', q: '', cat: '', grp: '', f: {}, liste: false, n: 48, blatt: false, offen: null, bild: 0, teile: null, tq: '', tg: '', wahl: new Set(), sup: true };
+try { S.liste = localStorage.pvListe === '1'; } catch { /* privater Modus */ }
+const breit = () => innerWidth >= 820;
+const mm = (i) => M.find((m) => m.i === i);
+const zahl = (n, a, b) => `${n.toLocaleString('de-DE')} ${n === 1 ? a : b}`;
+const gr = (b) => b >= 1e9 ? (b / 1e9).toFixed(1).replace('.', ',') + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : 'unter 1 MB';
+const mass = (d) => d ? d.map((x) => Math.max(1, Math.round(x))).join(' × ') + ' mm' : '';
+const ort = (m) => m.c === '?' ? 'Noch nicht einsortiert' : m.g && m.g !== 'Sonstiges' ? m.g : m.c;
+
+async function api(pfad, daten, extra) {
+  const r = await fetch(pfad, daten === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(daten), ...extra });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.fehler || 'Der Server antwortet nicht richtig');
+  return j;
+}
+
+// ---------- Suche
+const formen = (w) => { const s = SYN.find((l) => l.some((x) => x === w || x + 's' === w || x + 'e' === w)); return s ? [...new Set([w, ...s])] : [w]; };
+const worte = (q) => norm(q).split(/[\s\-_/,]+/).filter(Boolean).map(formen);
+const drin = (t, W) => W.some((w) => w.length > 1 ? t.includes(w) : t.split(/[^a-z0-9]+/).includes(w));
+function vorbereiten() {
+  for (const m of M) m.such = norm([m.n, m.c, m.g, m.by, m.t.join(' '), m.o, m.d].join(' '));
+  const rang = (m) => (REIHE.indexOf(m.c) + 1) || 9;
+  M.sort((a, b) => rang(a) - rang(b) || a.n.localeCompare(b.n, 'de', { numeric: true }));
+}
+const fig = (p) => p[3] === 'Ohne Unterordner' ? '' : p[3];
+const teilText = (p) => p.such ??= norm([p[1], p[2], p[3]].join(' '));
+function treffer() {
+  const W = worte(S.q), an = Object.keys(S.f).filter((k) => S.f[k]), pr = an.filter((k) => DRUCK[k]);
+  const passt = (m) => m.c !== '?' && (!pr.length || pr.includes(m.d)) && (!S.f.sup || m.s) && (!S.f.uns || m.u)
+    && (!S.f.sli || m.x.some((x) => ['Lychee', 'Chitubox', '3MF'].includes(x[0]))) && (S.f.done === S.f.open || (S.f.done ? m.k : !m.k)) && W.every((w) => drin(m.such, w));
+  const L = M.filter(passt), C = S.cat ? L.filter((m) => m.c === S.cat) : L, z = {};
+  C.forEach((m) => { z[m.g] = (z[m.g] || 0) + 1; });
+  let P = [];
+  if (W.length && !an.length && S.q.trim().length > 1) {
+    const q = norm(S.q).trim();
+    for (const m of M) {
+      if (m.p < 2 || (S.cat && m.c !== S.cat) || (S.grp && m.g !== S.grp)) continue;
+      for (const p of T[m.i] || []) {
+        const e = teilText(p);
+        if (W.every((w) => drin(e, w) || drin(m.such, w)) && W.some((w) => drin(e, w) && !drin(m.such, w))) P.push([m, p, e.includes(q) ? 0 : 1]);
+      }
+    }
+    P.sort((a, b) => a[2] - b[2]);
+  }
+  return { alle: S.grp ? C.filter((m) => m.g === S.grp) : C, gruppen: z, P, an };
+}
+
+// ---------- Bilder
+const img = (u, a = '') => `<img data-src="${h(u)}" alt="${h(a)}" loading="lazy" decoding="async">`;
+const fb = (f) => `bild/${f}.webp`;
+function bild(m) {
+  if (m.eigen) return `<span class="b">${img(`eigen/${m.i}.webp?${m.eigen}`)}`;
+  const c = m.cv ? [m.cv] : m.std;
+  if (!c.length) return `<span class="b"><span class="leer">Kein Bild möglich</span>`;
+  return c.length < 4 ? `<span class="b">${img(fb(c[0]))}` : `<span class="b vier">${c.map((f) => `<span>${img(fb(f))}</span>`).join('')}`;
+}
+const versuche = new WeakMap();
+const seher = new IntersectionObserver((L) => L.forEach((e) => { if (e.isIntersecting) { seher.unobserve(e.target); laden(e.target); } }), { rootMargin: '300px' });
+function laden(el) {
+  if (!el.isConnected) return;
+  const n = (versuche.get(el) || 0) + 1; versuche.set(el, n);
+  const u = el.dataset.src;
+  el.onload = () => el.classList.add('da');
+  el.onerror = async () => {
+    // 503 heißt: wird gerade gezeichnet. 404 heißt: geht nicht.
+    const r = await fetch(u).catch(() => null);
+    if (r?.ok) return laden(el);
+    if (r?.status === 404 || n > 40) { el.replaceWith(Object.assign(document.createElement('span'), { className: 'leer', textContent: 'Kein Bild möglich' })); return; }
+    setTimeout(() => laden(el), Math.min(3000 + n * 1000, 12000));
+  };
+  el.src = u + (n > 1 ? (u.includes('?') ? '&' : '?') + 'v=' + n : '');
+}
+const bilder = (w) => w.querySelectorAll('img[data-src]:not([src])').forEach((e) => seher.observe(e));
+
+// ---------- Bausteine
+const knopf = (a, inh, c = '', d = {}, an) => `<button class="${c}" data-a="${a}"${Object.entries(d).map(([k, v]) => ` data-${k}="${h(v)}"`).join('')}${an === undefined ? '' : ` aria-pressed="${!!an}"`}>${inh}</button>`;
+const FILTER = [['Druckart', [['SLA', DRUCK.SLA], ['FDM', DRUCK.FDM]]], ['Im Ordner enthalten', [['sup', 'Mit Stützen'], ['uns', 'Ohne Stützen'], ['sli', 'Slicer-Projekt']]], ['Stand', [['done', 'Gedruckt'], ['open', 'Noch nicht gedruckt']]]];
+const TABS = () => { const o = M.filter((m) => m.c === '?').length; return [['modelle', 'Modelle', M.length - o, 'kacheln'], ['merk', 'Merkliste', M.filter((m) => m.w).length, 'merk'], ['klaeren', 'Zu klären', o, 'frage']]; };
+const kachel = (m) => `<button class="kachel" data-a="auf" data-i="${m.i}">${bild(m)}${m.k ? '<span class="marke">Gedruckt</span>' : ''}</span><div><h3>${h(m.n)}</h3><small>${h(S.cat ? [m.d, zahl(m.f, 'Datei', 'Dateien')].filter(Boolean).join(' · ') : [ort(m), m.d].filter(Boolean).join(' · '))}</small></div></button>`;
+const reihe = (m) => `<button class="reihe" data-a="auf" data-i="${m.i}">${bild(m)}</span><div><h3>${h(m.n)}</h3><small>${h([ort(m), m.by, zahl(m.f, 'Datei', 'Dateien'), m.d].filter(Boolean).join(' · '))}</small></div></button>`;
+
+function seite() {
+  return `<nav class="seite" aria-label="Bereiche"><div class="marke">PrintVault</div><div class="block">${TABS().map((t) => knopf('tab', `<span>${t[1]}</span><span>${t[2]}</span>`, 'nav', { t: t[0] }, S.tab === t[0])).join('')}</div>
+${S.tab === 'modelle' ? FILTER.map(([n, l]) => `<div class="block"><small>${n}</small>${l.map(([k, b]) => knopf('filter', `<i></i>${b}`, 'haken', { k }, S.f[k])).join('')}</div>`).join('') : ''}
+<div class="block"><small id="lauf"></small>${knopf('neu', 'Neu einlesen', 'haken')}</div></nav>`;
+}
+
+function modelleSeite() {
+  const an = Object.values(S.f).some(Boolean);
+  const cats = [...new Set([...REIHE, ...M.map((m) => m.c)])].filter((c) => c !== '?' && M.some((m) => m.c === c));
+  return `<header class="kopf"><div class="zeile"><label class="suche">${svg('such')}<input type="search" id="q" value="${h(S.q)}" placeholder="Modell oder Teil suchen" aria-label="Modell oder Teil suchen" autocomplete="off" enterkeyhint="search"></label>
+${knopf('ansicht', svg(S.liste ? 'kacheln' : 'liste'), 'eck')}${knopf('blatt', svg('filter'), 'eck nurschmal' + (an ? ' an' : ''))}</div>
+<div class="leiste">${['', ...cats].map((c) => knopf('cat', h(c || 'Alle'), 'reiter', { c }, S.cat === c)).join('')}</div></header><main class="roll" id="roll"></main>`;
+}
+function ergebnis() {
+  const r = treffer(), el = $('#roll'); if (!el) return;
+  const G = Object.keys(r.gruppen).sort((a, b) => (a === 'Sonstiges') - (b === 'Sonstiges') || r.gruppen[b] - r.gruppen[a]), kurz = breit() ? 6 : 4, je = new Map();
+  r.P.forEach(([m]) => je.set(m, (je.get(m) || 0) + 1));
+  el.innerHTML = `${S.cat && G.length > 1 ? `<div class="chips">${G.map((g) => knopf('grp', `${h(g)} <span>${r.gruppen[g]}</span>`, 'chip', { g }, S.grp === g)).join('')}</div>` : ''}
+${info.gesperrt?.length && !S.q && !S.cat ? `<p class="hinweis">${zahl(info.gesperrt.length, 'Ordner ist', 'Ordner sind')} für PrintVault nicht lesbar.</p>` : ''}
+${r.P.length ? `<div class="stand"><span>${zahl(r.P.length, 'Einzelteil', 'Einzelteile')}</span></div><div class="liste">${r.P.slice(0, kurz).map(([m, p]) => `<button class="reihe" data-a="teil-auf" data-i="${m.i}" data-p="${p[0]}"><span class="b">${teilBild(p)}</span><div><h3>${h(p[1])}</h3><small>${h([fig(p), mass(p[5]), m.n].filter(Boolean).join(' · '))}</small></div></button>`).join('')}
+${r.P.length > kurz ? [...je].slice(0, 4).map(([m, n]) => knopf('teile', `${n} in „${h(m.n)}“ zeigen`, 'breit', { i: m.i, q: S.q })).join('') : ''}</div>` : ''}
+<div class="stand"><span aria-live="polite">${zahl(r.alle.length, 'Modell', 'Modelle')}</span>${r.an.length || S.q ? knopf('leer', 'Filter löschen', 'link') : ''}</div>
+${!r.alle.length && !r.P.length ? `<div class="inhalt"><h2>${M.length ? 'Nichts gefunden' : 'Noch keine Modelle'}</h2><p>${M.length ? 'Versuch ein kürzeres Wort oder lösche die Filter.' : info.liest ? 'Die Ordner werden gerade zum ersten Mal eingelesen. Das dauert ein paar Minuten.' : 'Im eingebundenen Ordner liegen keine Dateien, oder PrintVault darf ihn nicht lesen.'}</p></div>` : ''}
+<div class="${S.liste ? 'liste' : 'kacheln'}">${r.alle.slice(0, S.n).map(S.liste ? reihe : kachel).join('')}</div>
+${r.alle.length > S.n ? `<div class="zeile" style="padding-bottom:28px">${knopf('mehr', 'Mehr anzeigen', 'breit')}</div>` : ''}`;
+  bilder(el);
+}
+const zeichenbar = (p) => ['STL', 'OBJ', '3MF', 'STEP', 'STP', 'CTB', 'GOO'].includes(p[4][0][1]);
+const teilBild = (p) => zeichenbar(p) ? img(fb(p[0])) : `<span class="leer">${h(p[4][0][1])}</span>`;
+
+function merkSeite() {
+  const L = M.filter((m) => m.w);
+  return `<main class="roll" id="roll"><div class="inhalt"><h1>Als Nächstes drucken</h1>${L.length ? '' : '<p>Hier landet, was du drucken willst. Öffne ein Modell und tippe auf „Will ich drucken“.</p>'}</div><div class="liste">${L.map(reihe).join('')}</div></main>`;
+}
+function klaerenSeite() {
+  const L = M.filter((m) => m.c === '?'), sicher = L.filter((m) => m.v);
+  return `<main class="roll" id="roll"><div class="inhalt"><h1>Zu klären</h1><p>${L.length ? 'Neue und unklare Sachen. Tippe an, wohin sie gehören. Die Dateien selbst bleiben, wo sie sind.' : 'Alles einsortiert.'}</p>
+${sicher.length > 1 ? knopf('alle-v', `Alle ${sicher.length} Vorschläge übernehmen`, 'breit ak') : ''}
+<div class="karten">${L.map((m) => `<article class="karte"><button data-a="auf" data-i="${m.i}" aria-label="${h(m.n)} ansehen">${bild(m)}</span></button><div class="in"><div class="kopfz"><h2>${h(m.n)}</h2><small>${h(m.vt || zahl(m.f, 'Datei', 'Dateien'))}</small></div>
+${m.v ? knopf('ort', 'Stimmt: ' + h(m.v.filter((x) => x !== 'Sonstiges').join(' › ')), 'breit hell', { i: m.i, c: m.v[0], g: m.v[1] || 'Sonstiges' }) : ''}
+<div class="zwei">${REIHE.filter((c) => c !== m.v?.[0]).map((c) => knopf('ort', c, 'wahl', { i: m.i, c, g: 'Sonstiges' })).join('')}</div></div></article>`).join('')}</div></div></main>`;
+}
+
+function detail() {
+  const m = mm(S.offen); if (!m) return '';
+  const G = [...new Set([...REIHE.map((c) => c + '/Sonstiges'), ...M.filter((x) => x.c !== '?').map((x) => x.c + '/' + x.g)])].sort((a, b) => a.localeCompare(b, 'de'));
+  const B = [...new Set([...m.img, ...m.std, ...(m.cv ? [m.cv] : [])])], w = S.bild, ist = m.cv || (m.eigen ? 0 : m.std.length < 4 ? m.std[0] : 0);
+  const eins = m.p === 1 && T[m.i]?.[0], url = (e) => new URL(`laden/${e[0]}/${encodeURIComponent('modell.' + e[1].toLowerCase())}`, location.href).href;
+  const bambu = eins && eins[4].find((e) => ['3MF', 'STL', 'STEP'].includes(e[1]));
+  return `<section class="detail" aria-label="Modell"><div class="gross">${w ? `<span class="b">${img(fb(w))}` : bild(m)}</span>${knopf('zu', svg('rueck'), 'rund')}</div>
+${B.length > 1 ? `<div class="minis">${B.slice(0, 12).map((f) => knopf('bild', `<span class="b">${img(fb(f))}</span>`, '', { f }, f === (w || ist))).join('')}</div>` : ''}
+<div class="in"><div class="umbruch">${w && w !== ist ? knopf('cover', 'Als Vorschaubild nehmen', 'chip', { f: w }) : ''}${knopf('foto', 'Eigenes Foto', 'chip')}${m.eigen || m.cv ? knopf('cover', 'Bild zurücksetzen', 'chip', { f: '' }) : ''}</div>
+<div class="stapel" style="gap:4px"><h1>${h(m.n)}</h1><div class="mu">${h([m.c === '?' ? 'Noch nicht einsortiert' : m.c, m.g === 'Sonstiges' ? '' : m.g, m.by].filter(Boolean).join(' · '))}</div></div>
+<div class="zwei">${knopf('w', 'Will ich drucken', 'breit', {}, m.w)}${knopf('k', 'Gedruckt', 'breit', {}, m.k)}</div>
+<div class="stapel">${m.p > 1 ? knopf('teile', `Einzelne Teile auswählen (${m.p})`, 'breit ak', { i: m.i, q: '' }) : ''}
+${bambu && breit() && m.d !== 'SLA' ? `<a class="breit ak" href="bambustudio://open?file=${encodeURIComponent(url(bambu))}">In Bambu Studio öffnen</a>` : ''}
+${knopf('alles', `Alles laden (${gr(m.b)})`, 'breit rand')}</div>
+<div class="stapel"><h2>Dateien</h2><div>${h(m.x.map((x) => `${x[1]} ${x[0] === 'Bilder' && x[1] === 1 ? 'Bild' : x[0]}`).join(' · '))}</div>
+<div>${m.s && m.u ? 'Mit und ohne Stützen vorhanden' : m.s ? 'Mit Stützen vorhanden' : m.u ? 'Ohne Stützen' : 'Keine Angabe zu Stützen'}</div><div class="pfad">${h(m.o)}</div></div>
+${[m.g === 'Sonstiges' ? '' : m.g, m.by, ...m.t].some(Boolean) ? `<div class="stapel"><h2>Ähnliches finden</h2><div class="umbruch">${[m.g === 'Sonstiges' ? '' : m.g, m.by, ...m.t].filter(Boolean).map((t) => knopf('stich', h(t), 'chip', { t })).join('')}</div></div>` : ''}
+<div class="stapel"><h2>Ändern</h2><label class="feld">Name<input data-f="n" value="${h(m.n)}" maxlength="200"></label>
+<label class="feld">Einordnung<select data-f="ort">${m.c === '?' ? '<option value="">Bitte wählen</option>' : ''}${G.map((g) => `<option value="${h(g)}"${g === m.c + '/' + m.g ? ' selected' : ''}>${h(g.replace('/', ' › '))}</option>`).join('')}</select></label>
+<label class="feld">Stichwörter, mit Komma getrennt<input data-f="t" value="${h(m.t.join(', '))}" maxlength="500"></label>
+<div class="zwei">${['SLA', 'FDM'].map((d) => knopf('d', DRUCK[d], 'wahl', { d }, m.d === d)).join('')}</div></div></div></section>`;
+}
+
+// ---------- Teile auswählen
+const datei = (p) => { const L = p[4], s = L.filter((e) => e[2] === (S.sup ? 1 : 0)); return (s.length ? s : L)[0]; };
+function teileSeite() {
+  const m = mm(S.teile); if (!m) return '';
+  return `<section class="teile" aria-label="Einzelne Teile auswählen"><header class="kopf"><div class="zeile">${knopf('t-zu', svg('rueck'), 'rund')}<div><h1 style="font-size:22px">${h(m.n)}</h1><div class="mu" id="tz" aria-live="polite"></div></div></div>
+<div class="zeile"><label class="suche">${svg('such')}<input type="search" id="tq" value="${h(S.tq)}" placeholder="Teil suchen" aria-label="Teil suchen" autocomplete="off"></label></div><div class="chips" id="tg"></div></header><div class="roll" id="troll"></div><footer class="fuss" id="tf" hidden></footer></section>`;
+}
+function teileListe() {
+  const m = mm(S.teile), L = m && T[m.i]; if (!L || !$('#troll')) return;
+  const W = worte(S.tq), q = norm(S.tq).trim(), figs = new Set(L.map((p) => p[3])).size > 1, key = (p) => figs ? p[3] || 'Ohne Zuordnung' : p[2] || 'Teile';
+  let V = L.filter((p) => W.every((w) => drin(teilText(p), w) || drin(m.such, w)));
+  if (q && V.length === L.length && !L.every((p) => W.every((w) => drin(teilText(p), w)))) V = L;
+  const z = new Map(); V.forEach((p) => z.set(key(p), (z.get(key(p)) || 0) + 1));
+  if (S.tg && !z.has(S.tg)) S.tg = '';
+  if (S.tg) V = V.filter((p) => key(p) === S.tg);
+  const zwei = L.some((p) => new Set(p[4].map((e) => e[2])).size > 1), sek = new Map();
+  V.forEach((p) => { const g = p[2] || 'Teile'; sek.has(g) ? sek.get(g).push(p) : sek.set(g, [p]); });
+  $('#tz').textContent = V.length === L.length ? `${zahl(L.length, 'Teil', 'Teile')}, tippe an, was du brauchst` : `${V.length} von ${L.length} Teilen`;
+  $('#tg').innerHTML = z.size > 1 || S.tg ? [...z].map(([g, n]) => knopf('t-grp', `${h(g)} <span>${n}</span>`, 'chip', { g }, S.tg === g)).join('') : '';
+  $('#troll').innerHTML = `<div class="innen">${zwei || V.length < L.length ? `<div class="umbruch">${zwei ? knopf('sup', 'Mit Stützen', 'wahl', { s: 1 }, S.sup).replace('class="', 'style="padding:0 14px" class="') + knopf('sup', 'Ohne Stützen', 'wahl', { s: 0 }, !S.sup).replace('class="', 'style="padding:0 14px" class="') : ''}${V.length > 1 && V.length < L.length ? knopf('t-alle', `Alle ${V.length} auswählen`, 'link') : ''}</div>` : ''}
+${V.length ? '' : '<p class="mu">Kein passendes Teil. Versuch ein kürzeres Wort.</p>'}
+${[...sek].map(([g, P]) => `<section aria-label="${h(g)}"><h2>${h(g)} <span>${P.length}</span></h2><div class="kacheln">${P.map((p) => `<button class="kachel teil" data-a="t" data-p="${p[0]}" aria-pressed="${S.wahl.has(p[0])}"><span class="b">${teilBild(p)}<i>${svg('haken')}</i></span><div><h3>${h(p[1])}</h3><small>${h([figs ? fig(p) : '', mass(p[5]), [...new Set(p[4].map((e) => e[1]))].join(', ')].filter(Boolean).join(' · '))}</small></div></button>`).join('')}</div></section>`).join('')}</div>`;
+  $('#troll')._v = V; bilder($('#troll')); teileFuss();
+}
+function teileFuss() {
+  const L = T[S.teile] || [], A = L.filter((p) => S.wahl.has(p[0])), f = $('#tf'); if (!f) return;
+  f.hidden = !A.length;
+  f.innerHTML = A.length ? knopf('t-leer', 'Leeren', 'breit') + knopf('t-laden', `${zahl(A.length, 'Teil', 'Teile')} laden (${gr(A.reduce((s, p) => s + datei(p)[3], 0))})`, 'breit ak') : '';
+}
+
+// ---------- Aufbau
+function malen() {
+  const roll = $('#roll')?.scrollTop;
+  $('#app').innerHTML = `${seite()}<div class="haupt">${S.tab === 'modelle' ? modelleSeite() : S.tab === 'merk' ? merkSeite() : klaerenSeite()}
+<nav class="unten" aria-label="Bereiche">${TABS().map((t) => knopf('tab', `${svg(t[3])}<span>${t[1]}${t[0] !== 'modelle' && t[2] ? ' ' + t[2] : ''}</span>`, '', { t: t[0] }, S.tab === t[0])).join('')}</nav></div><div id="ueber"></div>`;
+  [['.eck[data-a=ansicht]', S.liste ? 'Als Kacheln zeigen' : 'Als Liste zeigen'], ['.eck[data-a=blatt]', 'Filter öffnen']].forEach(([s, t]) => $(s)?.setAttribute('aria-label', t));
+  if (S.tab === 'modelle') ergebnis(); else bilder($('#roll'));
+  if (roll && malen.tab === S.tab) $('#roll').scrollTop = roll;
+  malen.tab = S.tab; ueber(); lauf();
+}
+function ueber() {
+  const alt = $('.detail')?.scrollTop, warOffen = ueber.offen === S.offen;
+  $('#ueber').innerHTML = detail() + teileSeite() + (S.blatt ? `<div class="blatt"><button class="zu" data-a="blatt-zu" aria-label="Filter schließen"></button><div class="in">${FILTER.map(([n, l]) => `<div class="stapel"><small>${n}</small><div class="umbruch">${l.map(([k, b]) => knopf('filter', b, 'chip', { k }, S.f[k])).join('')}</div></div>`).join('')}${knopf('blatt-zu', zahl(treffer().alle.length, 'Modell', 'Modelle') + ' zeigen', 'breit ak')}${knopf('neu', 'Ordner neu einlesen', 'breit rand')}</div></div>` : '');
+  document.querySelectorAll('.rund').forEach((b) => b.setAttribute('aria-label', 'Zurück'));
+  if (alt && warOffen && $('.detail')) $('.detail').scrollTop = alt;
+  ueber.offen = S.offen; bilder($('#ueber')); teileListe();
+}
+let toastUhr;
+function sag(text, zurueck) {
+  $('.toast')?.remove(); clearTimeout(toastUhr);
+  const d = document.createElement('div'); d.className = 'toast'; d.setAttribute('role', 'status');
+  d.innerHTML = `<span>${h(text)}</span><button>${zurueck ? 'Rückgängig' : 'OK'}</button>`;
+  d.lastChild.onclick = () => { d.remove(); zurueck?.(); };
+  $('#app').append(d); toastUhr = setTimeout(() => d.remove(), 6000);
+}
+async function setze(i, neu) {
+  const j = await api(`api/modell/${i}`, neu);
+  M[M.findIndex((m) => m.i === i)] = j; vorbereiten();
+}
+async function versuch(f) { try { await f(); } catch (e) { sag(e.message === 'Failed to fetch' || e.message === 'Load failed' ? 'PrintVault ist gerade nicht erreichbar' : e.message); } }
+async function einsortieren(L, text) {
+  const vor = L.map(([i]) => { const m = mm(i); return [i, m.c === '?' ? { c: null, g: null } : { c: m.c, g: m.g }]; });
+  for (const [i, c, g] of L) await setze(i, { c, g });
+  malen(); sag(text, () => versuch(async () => { for (const [i, z] of vor) await setze(i, z); malen(); }));
+}
+function holen(url) { const a = Object.assign(document.createElement('a'), { href: url, download: '' }); document.body.append(a); a.click(); a.remove(); }
+const zurueckTiefe = () => (S.teile ? 1 : 0) + (S.offen ? 1 : 0) + (S.blatt ? 1 : 0);
+// Die Zurück-Taste schließt erst Teileauswahl und Modell
+function tiefer() { history.pushState({ t: zurueckTiefe() }, ''); }
+addEventListener('popstate', () => { if (S.blatt) S.blatt = false; else if (S.teile) S.teile = null; else if (S.offen) { S.offen = null; } else return; ueber(); });
+
+const TUN = {
+  tab: (d) => { Object.assign(S, { tab: d.t, offen: null, teile: null, blatt: false }); malen(); },
+  filter: (d) => { S.f = { ...S.f, [d.k]: !S.f[d.k] }; S.n = 48; malen(); },
+  ansicht: () => { S.liste = !S.liste; try { localStorage.pvListe = S.liste ? '1' : '0'; } catch { /* egal */ } malen(); },
+  blatt: () => { S.blatt = true; tiefer(); ueber(); }, 'blatt-zu': () => history.back(),
+  cat: (d) => { Object.assign(S, { cat: d.c, grp: '', n: 48 }); malen(); $('#roll').scrollTop = 0; },
+  grp: (d) => { S.grp = S.grp === d.g ? '' : d.g; S.n = 48; ergebnis(); $('#roll').scrollTop = 0; },
+  leer: () => { Object.assign(S, { q: '', f: {}, n: 48 }); malen(); }, mehr: () => { S.n += 48; ergebnis(); },
+  auf: (d) => { S.offen = +d.i; S.bild = 0; tiefer(); ueber(); }, zu: () => history.back(), 't-zu': () => history.back(),
+  bild: (d) => { S.bild = +d.f; ueber(); },
+  cover: (d) => versuch(async () => { const m = mm(S.offen), alt = { cover: m.eigen ? 'eigen' : m.cv || null }; await setze(m.i, { cover: d.f ? +d.f : null }); S.bild = 0; malen(); sag('Vorschaubild geändert', () => versuch(async () => { await setze(m.i, alt); malen(); })); }),
+  foto: () => { const e = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' }), i = S.offen;
+    e.onchange = () => versuch(async () => { const f = e.files[0]; if (!f) return; const j = await api(`api/modell/${i}/foto`, null, { headers: { 'Content-Type': f.type || 'image/jpeg', 'X-Printvault': '1' }, body: f }); M[M.findIndex((m) => m.i === i)] = j; vorbereiten(); S.bild = 0; malen(); sag('Eigenes Foto gesetzt'); }); e.click(); },
+  w: () => versuch(async () => { const m = mm(S.offen); await setze(m.i, { w: m.w ? 0 : Date.now() }); malen(); }),
+  k: () => versuch(async () => { const m = mm(S.offen); await setze(m.i, m.k ? { k: 0 } : { k: Date.now(), w: 0 }); malen(); }),
+  d: (d) => versuch(async () => { await setze(S.offen, { d: d.d }); malen(); }),
+  stich: (d) => { Object.assign(S, { q: d.t, cat: '', grp: '', f: {}, tab: 'modelle', offen: null, teile: null, n: 48 }); malen(); },
+  ort: (d) => versuch(() => einsortieren([[+d.i, d.c, d.g]], `Einsortiert unter ${d.c}`)),
+  'alle-v': () => versuch(() => { const L = M.filter((m) => m.c === '?' && m.v).map((m) => [m.i, m.v[0], m.v[1] || 'Sonstiges']); return einsortieren(L, `${L.length} Einträge einsortiert`); }),
+  teile: (d) => { S.teile = +d.i; S.tq = d.q || ''; S.tg = ''; tiefer(); ueber(); },
+  'teil-auf': (d) => { S.teile = +d.i; S.tq = S.q; S.tg = ''; S.wahl.add(+d.p); tiefer(); ueber(); },
+  t: (d, el) => { const p = +d.p; S.wahl.has(p) ? S.wahl.delete(p) : S.wahl.add(p); el.setAttribute('aria-pressed', S.wahl.has(p)); teileFuss(); },
+  't-grp': (d) => { S.tg = S.tg === d.g ? '' : d.g; teileListe(); $('#troll').scrollTop = 0; },
+  't-alle': () => { $('#troll')._v.forEach((p) => S.wahl.add(p[0])); teileListe(); },
+  't-leer': () => { const v = new Set(S.wahl); (T[S.teile] || []).forEach((p) => S.wahl.delete(p[0])); teileListe(); sag('Auswahl geleert', () => { S.wahl = v; teileListe(); }); },
+  sup: (d) => { S.sup = d.s === '1'; const o = $('#troll').scrollTop; teileListe(); $('#troll').scrollTop = o; },
+  't-laden': () => versuch(async () => holen((await api('api/paket', { modell: S.teile, dateien: T[S.teile].filter((p) => S.wahl.has(p[0])).map((p) => datei(p)[0]) })).url)),
+  alles: () => versuch(async () => holen((await api('api/paket', { modell: S.offen })).url)),
+  neu: () => versuch(async () => { await api('api/einlesen', {}); sag('Die Ordner werden neu eingelesen'); setTimeout(takt, 1500); }),
+};
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (b && TUN[b.dataset.a]) TUN[b.dataset.a](b.dataset, b); });
+let uhr;
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'q') { S.q = e.target.value; S.n = 48; clearTimeout(uhr); uhr = setTimeout(() => { ergebnis(); $('#roll').scrollTop = 0; }, 120); }
+  if (e.target.id === 'tq') { S.tq = e.target.value; S.tg = ''; clearTimeout(uhr); uhr = setTimeout(teileListe, 120); }
+});
+document.addEventListener('change', (e) => {
+  const f = e.target.dataset?.f, v = e.target.value; if (!f || !S.offen) return;
+  versuch(async () => {
+    if (f === 'n') await setze(S.offen, { n: v.trim() || null });
+    if (f === 't') await setze(S.offen, { t: v.split(',').map((x) => x.trim()).filter(Boolean) });
+    if (f === 'ort' && v) { const k = v.indexOf('/'); await setze(S.offen, { c: v.slice(0, k), g: v.slice(k + 1) }); }
+    malen(); sag('Gespeichert');
+  });
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && zurueckTiefe()) history.back(); });
+let warBreit = breit(); addEventListener('resize', () => { if (breit() !== warBreit) { warBreit = breit(); malen(); } });
+
+function lauf() {
+  const e = $('#lauf'); if (!e || !info.cover) return;
+  const [a, b] = info.cover, [c, d] = info.teile;
+  e.textContent = info.liest ? 'Ordner werden eingelesen …' : a < b ? `Vorschaubilder: ${a} von ${b}` : c < d ? `Bilder der Teile: ${c.toLocaleString('de-DE')} von ${d.toLocaleString('de-DE')}` : info.zuletzt ? 'Eingelesen: ' + new Date(info.zuletzt * 1000).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : '';
+}
+async function takt() {
+  try {
+    const n = await api('api/status'), masse = info.teile && n.teile[0] !== info.teile[0];
+    info = n;
+    const k = n.zuletzt + '';
+    if (k !== geladen) {
+      const [b, t] = await Promise.all([api('api/bibliothek'), api('api/teile')]);
+      M = b.m; T = t; geladen = k; vorbereiten();
+      // nichts wegwerfen, was gerade getippt wird
+      if (!document.activeElement?.matches('input,select')) malen(); else if ($('#roll')) ergebnis();
+    } else if (masse && S.teile) { T = await api('api/teile'); }
+    lauf();
+  } catch (e) { if (!M.length) $('#app').innerHTML = '<p class="laedt">PrintVault ist gerade nicht erreichbar.</p>'; }
+  clearTimeout(takt.u); takt.u = setTimeout(takt, info.liest || !M.length ? 3000 : info.teile?.[0] < info.teile?.[1] ? 15000 : 60000);
+}
+takt();

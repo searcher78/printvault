@@ -1,0 +1,490 @@
+"""PrintVault 2: Weboberfläche für eine geordnete 3D-Druck-Sammlung.
+
+Der Dateiordner wird nur gelesen. Alles, was man in der Oberfläche ändert
+(Einordnung, Name, Merkliste, eigenes Bild), steht in der eigenen Datenbank.
+"""
+import asyncio
+import contextlib
+import gzip
+import heapq
+import io
+import json
+import logging
+import multiprocessing
+import os
+import re
+import secrets
+import sqlite3
+import threading
+import time
+import zipfile
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from urllib.parse import quote
+
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
+from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+
+import scan
+from teile import IMAGE, MESH, ext
+
+FILES = os.getenv("FILES_DIR", "/files")
+DATA = os.getenv("DATA_DIR", "/data")
+KERNE = int(os.getenv("VORSCHAU_KERNE", "2"))
+ALLE = os.getenv("VORSCHAU_ALLE", "1") == "1"
+STUNDEN = float(os.getenv("EINLESEN_STUNDEN", "24"))
+HIER = os.path.dirname(os.path.abspath(__file__))
+THUMBS, EIGENE = os.path.join(DATA, "vorschau"), os.path.join(DATA, "eigene")
+log = logging.getLogger("printvault")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS datei(id INTEGER PRIMARY KEY AUTOINCREMENT, pfad TEXT UNIQUE NOT NULL, groesse INT, mtime INT, da INT DEFAULT 1);
+CREATE TABLE IF NOT EXISTS modell(id INTEGER PRIMARY KEY AUTOINCREMENT, pfad TEXT UNIQUE NOT NULL);
+CREATE TABLE IF NOT EXISTS stand(modell INTEGER PRIMARY KEY, j TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS vorschau(datei INTEGER PRIMARY KEY, sig TEXT, ok INT, masse TEXT);
+"""
+
+
+class Lager:
+    """Datenbank, eingelesene Modelle und die Warteschlange für Vorschaubilder."""
+
+    def __init__(self):
+        for d in (DATA, THUMBS, EIGENE):
+            os.makedirs(d, exist_ok=True)
+        self.sperre = threading.RLock()
+        self.db = sqlite3.connect(os.path.join(DATA, "printvault2.db"), check_same_thread=False, isolation_level=None)
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.executescript(SCHEMA)
+        self.dateien, self.modelle, self.vorschau, self.stand, self.art = {}, {}, {}, {}, {}
+        self.version, self.liest, self.zuletzt, self.gesperrt = 0, False, 0, []
+        self.heap, self.vorne, self.nr = [], {}, 0
+        self.neu = threading.Condition()
+        self.ende = False
+        self.pakete = {}
+        for d, sig, ok, m in self.db.execute("SELECT datei, sig, ok, masse FROM vorschau"):
+            self.vorschau[d] = (sig, ok, json.loads(m) if m else None)
+        for m, j in self.db.execute("SELECT modell, j FROM stand"):
+            self.stand[m] = json.loads(j)
+
+    # ---------- Einlesen
+    def einlesen(self):
+        with self.sperre:
+            if self.liest:
+                return
+            self.liest = True
+        try:
+            t = time.time()
+            funde, zu = scan.walk(FILES)
+            if not funde:
+                log.warning("Keine Dateien unter %s gefunden, alter Stand bleibt", FILES)
+                self.gesperrt = zu
+                return
+            with self.sperre:
+                self.db.execute("BEGIN")
+                self.db.execute("UPDATE datei SET da=0")
+                self.db.executemany("INSERT INTO datei(pfad,groesse,mtime) VALUES(?,?,?) ON CONFLICT(pfad) DO UPDATE SET groesse=excluded.groesse, mtime=excluded.mtime, da=1", funde)
+                D = {i: (p, g, m) for i, p, g, m in self.db.execute("SELECT id,pfad,groesse,mtime FROM datei WHERE da=1")}
+                self.db.execute("COMMIT")
+            L = scan.modelle([(i, p, g) for i, (p, g, _) in sorted(D.items())])
+            with self.sperre:
+                self.db.execute("BEGIN")
+                self.db.executemany("INSERT OR IGNORE INTO modell(pfad) VALUES(?)", [(m["path"],) for m in L])
+                ids = dict(self.db.execute("SELECT pfad,id FROM modell"))
+                self.db.execute("COMMIT")
+                art = {}
+                for m in L:
+                    m["i"] = ids[m["path"]]
+                    for p in m["parts"]:
+                        if m["d"] == "SLA" and p["g"] in ("Köpfe", "Körper", "Beine"):
+                            art[p["id"]] = "liegt"
+                        elif p["g"] == "Bases":
+                            art[p["id"]] = "base"
+                self.dateien, self.modelle, self.art = D, {m["i"]: m for m in L}, art
+                self.gesperrt, self.zuletzt = zu, int(time.time())
+                self.version += 1
+            self.planen()
+            log.info("%d Dateien, %d Modelle in %.1f s eingelesen", len(D), len(L), time.time() - t)
+        except Exception:
+            log.exception("Einlesen fehlgeschlagen")
+        finally:
+            self.liest = False
+
+    # ---------- Vorschaubilder
+    def sig(self, f):
+        p, g, m = self.dateien[f]
+        return f"{g}-{m}-{self.art.get(f, '')}"
+
+    def fertig(self, f):
+        v = self.vorschau.get(f)
+        return v if v and f in self.dateien and v[0] == self.sig(f) else None
+
+    def zeichenbar(self, f):
+        return f in self.dateien and ext(self.dateien[f][0]) in MESH | IMAGE | {"ctb", "goo"}
+
+    def planen(self):
+        heap = []
+        for m in self.modelle.values():
+            for f in m["cover"]:
+                heap.append((0, m["i"], f))
+            for f in m["img"]:
+                heap.append((1, m["i"], f))
+            if ALLE:
+                heap += [(2, m["i"], p["id"]) for p in m["parts"]]
+        heap = [h for h in heap if self.zeichenbar(h[2]) and not self.fertig(h[2])]
+        heapq.heapify(heap)
+        with self.neu:
+            self.heap = heap
+            self.neu.notify_all()
+
+    def vor(self, f):
+        with self.neu:
+            self.nr += 1
+            self.vorne[f] = self.nr
+            self.neu.notify_all()
+
+    def _naechste(self, laeuft):
+        while self.vorne:
+            f = max(self.vorne, key=self.vorne.get)  # zuletzt angesehen zuerst
+            del self.vorne[f]
+            if f not in laeuft and self.zeichenbar(f) and not self.fertig(f):
+                return f
+        while self.heap:
+            f = heapq.heappop(self.heap)[2]
+            if f not in laeuft and self.zeichenbar(f) and not self.fertig(f):
+                return f
+        return None
+
+    def arbeiter(self):
+        import render
+        kontext = multiprocessing.get_context("spawn")
+        neu = lambda: ProcessPoolExecutor(KERNE, mp_context=kontext, initializer=os.nice, initargs=(15,), max_tasks_per_child=200)
+        pool, laeuft = neu(), {}
+        while not self.ende:
+            with self.neu:
+                while len(laeuft) < KERNE and not self.ende:
+                    f = self._naechste({x[0] for x in laeuft.values()})
+                    if f is None:
+                        break
+                    s = self.sig(f)
+                    try:
+                        job = pool.submit(render.vorschau, os.path.join(FILES, self.dateien[f][0]), self.bild(f), self.art.get(f, ""))
+                    except BrokenProcessPool:
+                        self.vorne[f] = 0
+                        pool = neu()
+                        continue
+                    laeuft[job] = (f, s)
+                if not laeuft:
+                    self.neu.wait(5)
+                    continue
+            fertig = [j for j in laeuft if j.done()]
+            if not fertig:
+                time.sleep(.05)
+            for j in fertig:
+                f, s = laeuft.pop(j)
+                masse, ok = None, 1
+                try:
+                    masse = j.result()
+                except BrokenProcessPool:
+                    # Einer der Prozesse ist abgestürzt (meist zu wenig Speicher): einzeln nochmal, dann aufgeben
+                    pool = neu()
+                    if self.absturz.get(f, 0) < 1:
+                        self.absturz[f] = self.absturz.get(f, 0) + 1
+                        self.vor(f)
+                        continue
+                    ok = 0
+                except Exception as e:
+                    log.info("Kein Bild für %s: %s", self.dateien.get(f, ("?",))[0], e)
+                    ok = 0
+                with self.sperre:
+                    self.vorschau[f] = (s, ok, masse)
+                    self.db.execute("INSERT OR REPLACE INTO vorschau VALUES(?,?,?,?)", (f, s, ok, json.dumps(masse) if masse else None))
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    absturz = {}
+
+    def bild(self, f):
+        d = os.path.join(THUMBS, f"{f // 1000:03d}")
+        os.makedirs(d, exist_ok=True)
+        return os.path.join(d, f"{f}.webp")
+
+    # ---------- Daten für die Oberfläche
+    def modell_json(self, m):
+        z = self.stand.get(m["i"], {})
+        c = z.get("cover")
+        cover = c if c == "eigen" or c in self.dateien else None
+        return dict(i=m["i"], n=z.get("n") or m["n"], c=z.get("c") or m["c"], g=z["g"] if "g" in z else m["g"], by=m["by"], d=z.get("d") or m["d"],
+                    f=m["f"], b=m["size"], s=m["s"], u=m["u"], x=m["x"], t=z.get("t", []), o=m["path"], p=len(m["parts"]),
+                    cv=cover if isinstance(cover, int) and self.zeichenbar(cover) else 0, eigen=z.get("eigen", 0) if cover == "eigen" else 0,
+                    std=[f for f in m["cover"] if self.zeichenbar(f)], img=m["img"], w=z.get("w", 0), k=z.get("k", 0), v=z.get("v"), vt=z.get("vt", ""))
+
+    def teile_json(self, m):
+        return [[p["id"], p["n"], p["g"], p["fig"], [[f, e, s, g] for f, e, s, g in p["v"]], (self.vorschau.get(p["id"]) or (0, 0, None))[2]] for p in m["parts"]]
+
+    def fortschritt(self):
+        c = [f for m in self.modelle.values() for f in m["cover"] if self.zeichenbar(f)]
+        t = [p["id"] for m in self.modelle.values() for p in m["parts"] if self.zeichenbar(p["id"])]
+        return dict(version=self.version, liest=self.liest, zuletzt=self.zuletzt, gesperrt=self.gesperrt[:50], dateien=len(self.dateien),
+                    cover=[sum(1 for f in c if self.fertig(f)), len(c)], teile=[sum(1 for f in t if self.fertig(f)), len(t)])
+
+    def setzen(self, i, neu):
+        with self.sperre:
+            z = {**self.stand.get(i, {}), **neu}
+            z = {k: v for k, v in z.items() if v is not None}
+            self.stand[i] = z
+            self.db.execute("INSERT OR REPLACE INTO stand VALUES(?,?)", (i, json.dumps(z, ensure_ascii=False)))
+            self.version += 1
+
+
+L: Lager = None
+
+
+def js(req, daten):
+    b = json.dumps(daten, ensure_ascii=False, separators=(",", ":")).encode()
+    h = {"Cache-Control": "no-store"}
+    if len(b) > 2000 and "gzip" in req.headers.get("accept-encoding", ""):
+        b, h["Content-Encoding"] = gzip.compress(b, 5), "gzip"
+    return Response(b, media_type="application/json", headers=h)
+
+
+def modell(req):
+    m = L.modelle.get(req.path_params["i"])
+    if not m:
+        raise HTTPException(404, "Modell nicht gefunden")
+    return m
+
+
+async def nur_json(req):
+    # Nur echte JSON-Anfragen annehmen: fremde Webseiten können so nichts ändern
+    if req.headers.get("content-type", "").split(";")[0] != "application/json":
+        raise HTTPException(415, "JSON erwartet")
+    try:
+        d = await req.json()
+    except ValueError:
+        raise HTTPException(400, "Ungültiges JSON")
+    if not isinstance(d, dict):
+        raise HTTPException(400, "Objekt erwartet")
+    return d
+
+
+def bibliothek(req):
+    return js(req, dict(version=L.version, m=[L.modell_json(m) for m in L.modelle.values()]))
+
+
+def alle_teile(req):
+    return js(req, {str(m["i"]): L.teile_json(m) for m in L.modelle.values() if len(m["parts"]) > 1 or m["parts"]})
+
+
+def status(req):
+    return js(req, L.fortschritt())
+
+
+def bild(req):
+    f = req.path_params["f"]
+    if not L.zeichenbar(f):
+        raise HTTPException(404)
+    v = L.fertig(f)
+    if v and v[1] and os.path.exists(L.bild(f)):
+        return FileResponse(L.bild(f), media_type="image/webp", headers={"Cache-Control": "private, max-age=86400"})
+    if v and not v[1]:
+        return Response(status_code=404, headers={"Cache-Control": "no-store"})
+    if v:  # Bilddatei fehlt, obwohl sie fertig war
+        L.vorschau.pop(f, None)
+    L.vor(f)
+    return Response(status_code=503, headers={"Retry-After": "4", "Cache-Control": "no-store"})
+
+
+def eigenes_bild(req):
+    p = os.path.join(EIGENE, f"{modell(req)['i']}.webp")
+    if not os.path.exists(p):
+        raise HTTPException(404)
+    return FileResponse(p, media_type="image/webp", headers={"Cache-Control": "private, max-age=86400"})
+
+
+FELDER = {"n": str, "c": str, "g": str, "d": str, "vt": str, "w": int, "k": int, "t": list, "v": list, "cover": (int, str)}
+
+
+async def aendern(req):
+    m, d = modell(req), await nur_json(req)
+    for k, v in d.items():
+        if k not in FELDER or not (v is None or isinstance(v, FELDER[k])):
+            raise HTTPException(400, f"Feld {k} geht nicht")
+        if len(json.dumps(v)) > 2000:
+            raise HTTPException(400, f"Feld {k} ist zu lang")
+        if isinstance(v, list) and not all(isinstance(x, str) for x in v):
+            raise HTTPException(400, f"Feld {k} braucht Texte")
+    if isinstance(d.get("cover"), int) and not L.dateien.get(d["cover"], ("",))[0].startswith(m["path"]):
+        raise HTTPException(400, "Bild gehört nicht zum Modell")
+    if isinstance(d.get("cover"), str) and d["cover"] != "eigen":
+        raise HTTPException(400, "Unbekanntes Bild")
+    await run_in_threadpool(L.setzen, m["i"], d)
+    return js(req, L.modell_json(m))
+
+
+async def foto(req):
+    m = modell(req)
+    if not req.headers.get("content-type", "").startswith("image/") or req.headers.get("x-printvault") != "1":
+        raise HTTPException(415, "Bild erwartet")
+    b = bytearray()
+    async for s in req.stream():
+        b += s
+        if len(b) > 40_000_000:
+            raise HTTPException(413, "Bild ist zu groß")
+
+    def rechnen():
+        import render
+        r = render._foto(io.BytesIO(bytes(b)))
+        r.convert("RGB").save(os.path.join(EIGENE, f"{m['i']}.webp"), "WEBP", quality=86)
+        L.setzen(m["i"], {"cover": "eigen", "eigen": int(time.time())})
+    try:
+        await run_in_threadpool(rechnen)
+    except (OSError, ValueError):
+        raise HTTPException(400, "Das Bild lässt sich nicht lesen")
+    return js(req, L.modell_json(m))
+
+
+async def neu_einlesen(req):
+    await nur_json(req)
+    if not L.liest:
+        threading.Thread(target=L.einlesen, daemon=True).start()
+    return JSONResponse({"ok": True})
+
+
+# ---------- Laden
+def anhang(name):
+    return {"Content-Disposition": "attachment; filename*=UTF-8''" + quote(name)}
+
+
+def voller_pfad(f):
+    if f not in L.dateien:
+        raise HTTPException(404, "Datei nicht gefunden")
+    p = os.path.join(FILES, L.dateien[f][0])
+    if not os.path.isfile(p):
+        raise HTTPException(404, "Die Datei liegt nicht mehr an ihrem Platz")
+    return p
+
+
+def datei(req):
+    p = voller_pfad(req.path_params["f"])
+    return FileResponse(p, media_type="application/octet-stream", headers=anhang(os.path.basename(p)))
+
+
+async def paket(req):
+    """Auswahl merken und eine Adresse zum Laden zurückgeben."""
+    d = await nur_json(req)
+    m = L.modelle.get(d.get("modell"))
+    ids = d.get("dateien")
+    if not m:
+        raise HTTPException(404, "Modell nicht gefunden")
+    if ids is None:
+        ids = [i for i, (p, _, _) in L.dateien.items() if p == m["path"] or p.startswith(m["path"] + "/")]
+    if not isinstance(ids, list) or not ids or not all(isinstance(i, int) and i in L.dateien and (L.dateien[i][0] + "/").startswith(m["path"] + "/") for i in ids):
+        raise HTTPException(400, "Auswahl passt nicht zum Modell")
+    if len(ids) == 1:
+        return JSONResponse({"url": f"laden/{ids[0]}/{quote(os.path.basename(L.dateien[ids[0]][0]))}"})
+    k = secrets.token_urlsafe(9)
+    jetzt = time.time()
+    L.pakete = {a: b for a, b in L.pakete.items() if jetzt - b[2] < 86400}
+    name = re.sub(r'[\\/:*?"<>|]+', " ", L.modell_json(m)["n"]).strip() or "Modell"
+    L.pakete[k] = (m["path"], ids, jetzt, name)
+    return JSONResponse({"url": f"paket/{k}/{quote(name)}.zip"})
+
+
+class Strom(io.RawIOBase):
+    """Nimmt auf, was zipfile schreibt, damit es gleich weitergereicht werden kann."""
+
+    def __init__(self):
+        self.b, self.n = bytearray(), 0
+
+    def writable(self):
+        return True
+
+    def write(self, x):
+        self.b += x
+        self.n += len(x)
+        return len(x)
+
+    def tell(self):
+        return self.n
+
+    def nimm(self):
+        b, self.b = bytes(self.b), bytearray()
+        return b
+
+
+def zip_strom(liste):
+    s = Strom()
+    fehlt = []
+    with zipfile.ZipFile(s, "w", zipfile.ZIP_STORED) as z:
+        for voll, innen in liste:
+            try:
+                q = open(voll, "rb")
+            except OSError:
+                fehlt.append(innen)
+                continue
+            with q:
+                info = zipfile.ZipInfo.from_file(voll, innen, strict_timestamps=False)
+                with z.open(info, "w", force_zip64=True) as ziel:
+                    while x := q.read(1 << 20):
+                        ziel.write(x)
+                        yield s.nimm()
+            yield s.nimm()
+        if fehlt:
+            z.writestr("NICHT LESBAR.txt", "Diese Dateien konnten nicht gelesen werden:\n" + "\n".join(fehlt))
+    yield s.nimm()
+
+
+def paket_laden(req):
+    p = L.pakete.get(req.path_params["k"])
+    if not p:
+        raise HTTPException(404, "Diese Auswahl ist abgelaufen, bitte noch einmal laden")
+    w, ids, _, name = p
+    liste = [(os.path.join(FILES, L.dateien[i][0]), L.dateien[i][0][len(w):].lstrip("/") or os.path.basename(w)) for i in ids if i in L.dateien]
+    return StreamingResponse(zip_strom(liste), media_type="application/zip", headers=anhang(name + ".zip"))
+
+
+def start(req):
+    return FileResponse(os.path.join(HIER, "static", "index.html"), headers={"Cache-Control": "no-cache"})
+
+
+async def fehler(req, e):
+    return JSONResponse({"fehler": e.detail}, status_code=e.status_code)
+
+
+@contextlib.asynccontextmanager
+async def leben(app):
+    global L
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    L = Lager()
+    threading.Thread(target=L.arbeiter, daemon=True).start()
+
+    async def takt():
+        while True:
+            await run_in_threadpool(L.einlesen)
+            await asyncio.sleep(max(STUNDEN, .1) * 3600)
+    t = asyncio.create_task(takt())
+    yield
+    t.cancel()
+    L.ende = True
+    with L.neu:
+        L.neu.notify_all()
+
+
+app = Starlette(lifespan=leben, exception_handlers={HTTPException: fehler}, routes=[
+    Route("/", start),
+    Route("/api/bibliothek", bibliothek),
+    Route("/api/teile", alle_teile),
+    Route("/api/status", status),
+    Route("/api/modell/{i:int}", aendern, methods=["POST"]),
+    Route("/api/modell/{i:int}/foto", foto, methods=["POST"]),
+    Route("/api/einlesen", neu_einlesen, methods=["POST"]),
+    Route("/api/paket", paket, methods=["POST"]),
+    Route("/bild/{f:int}.webp", bild),
+    Route("/eigen/{i:int}.webp", eigenes_bild),
+    Route("/laden/{f:int}/{name}", datei),
+    Route("/paket/{k}/{name}", paket_laden),
+    Mount("/static", StaticFiles(directory=os.path.join(HIER, "static"))),
+])

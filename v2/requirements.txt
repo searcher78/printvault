@@ -1,0 +1,6 @@
+starlette==1.7.0
+uvicorn==0.54.0
+numpy==2.5.3
+pillow==13.0.0.post1
+trimesh==5.2.6
+cascadio==0.1.1

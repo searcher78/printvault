@@ -1,5 +1,9 @@
 # PrintVault – 3D Print File Manager
 
+> **PrintVault 2 liegt in `v2/` (Branch `v2`) und ist die aktuelle Fassung.** Dort gilt `v2/README.md`. Der Text unten beschreibt die alte Version in `backend/`: Ollama, das Farbschema, SQLModel und die Endpunkte gelten für v2 nicht mehr.
+> Weiter gültig: Dateien nur lesen, alles lokal, Docker auf Unraid, Image über GitHub Actions.
+> Das Repo ist öffentlich: keine echten Dateilisten, Namen oder Zugangsdaten einchecken.
+
 ## Projektübersicht
 Selbst gehosteter 3D-Druck-Dateimanager für Unraid.
 Scannt ein lokales Verzeichnis mit STL/3MF/OBJ-Dateien, generiert Vorschaubilder,
