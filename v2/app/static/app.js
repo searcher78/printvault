@@ -145,11 +145,19 @@ async function postLesen() {
 }
 addEventListener('hashchange', postLesen);
 const istSicher = (m) => m.c === '?' && m.v && !m.vt.startsWith('Unsicher');
-const offenePost = () => post.map((x) => [M.find((m) => m.o === x[0] && m.c === '?' && !m.v), x]).filter(([m]) => m);
+// Was noch unsortiert ist, bekommt den ganzen Vorschlag. Schon Einsortiertes bekommt nur den Namen, und die Art nur im selben Bereich.
+const nurZeichen = (t) => norm(t).replace(/[^a-z0-9]/g, '');
+const offenePost = () => post.map(([o, n, c, g, vt]) => {
+  const m = M.find((x) => x.o === o); if (!m) return null;
+  const neu = {};
+  if (n !== m.n && nurZeichen(m.n) === nurZeichen(o.split('/').pop())) neu.n = n;
+  if (m.c === '?') { if (!m.v) Object.assign(neu, { v: [c, g], vt }); } else if (m.c === c && m.g === 'Sonstiges' && g !== 'Sonstiges' && !vt.startsWith('Unsicher')) neu.g = g;
+  return Object.keys(neu).length ? [m, neu] : null;
+}).filter(Boolean);
 function klaerenSeite() {
   const L = M.filter((m) => m.c === '?'), sicher = L.filter(istSicher), post = offenePost();
   return `<main class="roll" id="roll"><div class="inhalt"><h1>Zu klären</h1><p>${L.length ? 'Neue und unklare Sachen. Tippe an, wohin sie gehören. Die Dateien selbst bleiben, wo sie sind.' : 'Alles einsortiert.'}</p>
-${post.length ? `<article class="karte"><div class="in"><div class="kopfz"><h2>${zahl(post.length, 'Vorschlag', 'Vorschläge')} im Link</h2><small>Trägt Namen und passende Einordnung als Vorschlag ein. Einsortiert wird erst, wenn du zustimmst.</small></div>${knopf('post', 'Vorschläge eintragen', 'breit ak')}</div></article>` : ''}
+${post.length ? `<article class="karte"><div class="in"><div class="kopfz"><h2>${zahl(post.length, 'Vorschlag', 'Vorschläge')} im Link</h2><small>Trägt bessere Namen und die passende Einordnung ein. Was noch unsortiert ist, bestätigst du danach selbst.</small></div>${knopf('post', 'Vorschläge eintragen', 'breit ak')}</div></article>` : ''}
 ${sicher.length > 1 ? knopf('alle-v', `Alle ${sicher.length} Vorschläge übernehmen`, 'breit ak') : ''}
 <div class="karten">${L.map((m) => `<article class="karte"><button data-a="auf" data-i="${m.i}" aria-label="${h(m.n)} ansehen">${bild(m)}</span></button><div class="in"><div class="kopfz"><h2>${h(m.n)}</h2><small>${h(m.vt || zahl(m.f, 'Datei', 'Dateien'))}</small></div>
 ${m.v ? knopf('ort', 'Stimmt: ' + h(m.v.filter((x) => x !== 'Sonstiges').join(' › ')), 'breit hell', { i: m.i, c: m.v[0], g: m.v[1] || 'Sonstiges' }) : ''}
@@ -271,7 +279,7 @@ const TUN = {
   'alle-v': () => versuch(() => { const L = M.filter(istSicher).map((m) => [m.i, m.v[0], m.v[1] || 'Sonstiges']); return einsortieren(L, `${L.length} Einträge einsortiert`); }),
   post: () => versuch(async () => {
     const L = offenePost();
-    for (const [m, [, n, c, g, vt]] of L) await setze(m.i, { n, v: [c, g], vt });
+    for (const [m, neu] of L) await setze(m.i, neu);
     malen(); sag(`${zahl(L.length, 'Vorschlag', 'Vorschläge')} eingetragen`);
   }),
   teile: (d) => { S.teile = +d.i; S.tq = d.q || ''; S.tg = ''; tiefer(); ueber(); },
