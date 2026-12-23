@@ -14,6 +14,7 @@ import shutil
 import time
 
 from eingang import BAND, NICHTSSAGEND, RESERVE, _freigeben, annehmbar, archive, frei, sauber
+from scan import anzeigename
 from teile import IMAGE, ext
 
 log = logging.getLogger("printvault")
@@ -96,7 +97,7 @@ def gruppen(L):
         for _, alle, s in archive(sorted(nach)):
             xs = [x for n in alle for x in nach.pop(n)]
             n = titel([x["text"] for x in xs]) if NICHTSSAGEND.match(s) else ""
-            out.append((sorted(xs, key=lambda x: x["id"]), n or sauber(s), bool(n)))
+            out.append((sorted(xs, key=lambda x: x["id"]), n or sauber(anzeigename(s)), bool(n)))
         for xs in nach.values():
             lose += xs
         if lose:
@@ -112,7 +113,7 @@ def _stamm(dateien):
         s = re.sub(r"[\s_-]*(\d+|[a-z])$", "", s, flags=re.I)
     if NICHTSSAGEND.match(s):
         s = titel([x["text"] for x in dateien]) or s
-    return sauber(s or "Neue Dateien")
+    return sauber(anzeigename(s) if s else "Neue Dateien")
 
 
 def gr(b):

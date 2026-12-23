@@ -2,7 +2,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
-from scan import anzeigename, modelle  # noqa: E402
+from scan import anzeigename, modelle, sammelpaket  # noqa: E402
 from teile import stuetzen, teile  # noqa: E402
 
 
@@ -50,6 +50,59 @@ def test_modelle():
 
 def test_name():
     assert anzeigename("RifleLadsB (MrModulork 2025-11)") == "RifleLadsB"
+
+
+def test_werbung_im_namen():
+    for a, b in {"Kill_Squad_Syndicate_t_me_KANAL_aka": "Kill Squad Syndicate", "t.me_kanal_Ork_Boss": "Ork Boss", "Ork Boss (@kanalname)": "Ork Boss",
+                 "Elf [t.me/kanal]": "Elf", "@kanal_only": "@kanal only", "Get_me_out": "Get me out", "Cat_me_ow": "Cat me ow", "Ork-Boss": "Ork-Boss"}.items():
+        assert anzeigename(a) == b
+
+
+def test_sammelpaket():
+    for n in ("Studio October 2026", "Studio_Oct_2026", "March release", "Studio 2025-11", "Patreon 11.2025"):
+        assert sammelpaket(n), n
+    for n in ("Marching Orks", "March of the Dead", "May Queen", "Ork Boss 75mm", "Mars 2020"):
+        assert not sammelpaket(n), n
+
+
+def test_pakete_aufteilen():
+    def M(*f):
+        return {m["path"][11:] for m in modelle([(i, "00_Eingang/" + n, 10) for i, n in enumerate(f)])}
+    o = "Studio October 2026"
+    # Bild aus Telegram und Verpackung stören nicht, Bilder neben den Sets werden kein Modell
+    assert M(f"{o}/Bild 1.jpg", f"{o}/paket/Boss/Supported/a.stl", f"{o}/paket/Boss/b.jpg", f"{o}/paket/Elf/e.stl", f"{o}/paket/Renders/r.jpg") == {f"{o}/paket/Boss", f"{o}/paket/Elf"}
+    # Zwischenordner mit fertigen Sets
+    assert M(f"{o}/Fahrzeuge/Panzer/STL/a.stl", f"{o}/Fahrzeuge/Buggy/STL/a.stl", f"{o}/Boss/STL/a.stl") == {f"{o}/Fahrzeuge/Panzer", f"{o}/Fahrzeuge/Buggy", f"{o}/Boss"}
+    # Der Monat steht erst im Archivnamen
+    assert M("Beitrag/Bild 1.jpg", f"Beitrag/{o}/A1/a.stl", f"Beitrag/{o}/B1/a.stl") == {f"Beitrag/{o}/A1", f"Beitrag/{o}/B1"}
+    # Bleibt zusammen: Struktur, Körperteile, lose Dateien, gewöhnliches Set
+    for f in ([f"{o}/Supported/Boss/a.stl", f"{o}/Unsupported/Boss/a.stl"], [f"{o}/Heads/a.stl", f"{o}/Bodies/b.stl"], [f"{o}/a.stl", f"{o}/X/b.stl"]):
+        assert M(*f) == {o}
+    assert M("Kill Squad/Bild 1.jpg", "Kill Squad/Mann A/STL/a.stl", "Kill Squad/Mann B/STL/a.stl") == {"Kill Squad"}
+
+
+def test_paket_gibt_einordnung_weiter(tmp_path, monkeypatch):
+    import main
+    o = tmp_path / "f/00_Eingang/Studio October 2026"
+    o.mkdir(parents=True)
+    (o / "a.stl").write_bytes(b"1")
+    for k, v in {"FILES": "f", "DATA": "d", "THUMBS": "d/v", "EIGENE": "d/e"}.items():
+        monkeypatch.setattr(main, k, str(tmp_path / v))
+    L = main.Lager()
+    L.einlesen()
+    (m,) = L.modelle.values()
+    L.setzen(m["i"], {"c": "Miniaturen", "g": "Sonstiges"})
+    for n in ("Boss", "Elf"):
+        (o / n / "STL").mkdir(parents=True)
+        (o / n / "STL" / f"{n}.stl").write_bytes(n.encode())
+    (o / "a.stl").unlink()
+    L.einlesen()
+    alle = {j["n"]: j for j in map(L.modell_json, L.modelle.values())}
+    assert set(alle) == {"Boss", "Elf"} and all(j["c"] == "Miniaturen" and j["a"] for j in alle.values())
+    # Rückgängig bleibt rückgängig
+    L.setzen(alle["Boss"]["i"], {"c": None, "g": None})
+    L.einlesen()
+    assert L.modell_json(L.modelle[alle["Boss"]["i"]])["c"] == "?"
 
 
 def test_bild_aus_ctb(tmp_path):

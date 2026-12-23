@@ -59,9 +59,10 @@ def test_gruppen():
     assert ordnen(bild(1, "Ork")) == ([], [1])
     # Ohne Bild: jedes Archiv für sich, Teile zusammen, lose Dateien in einen Ordner
     assert ordnen(datei(1, "Ork.part1.rar"), datei(2, "Ork.part2.rar"), datei(3, "Elf.zip")) == ([([1, 2], "Ork", False), ([3], "Elf", False)], [])
-    assert ordnen(datei(1, "kopf_1.stl"), datei(2, "kopf_2.stl")) == ([([1, 2], "kopf", True)], [])
+    assert ordnen(datei(1, "kopf_1.stl"), datei(2, "kopf_2.stl")) == ([([1, 2], "Kopf", True)], [])
+    assert ordnen(datei(1, "Kill_Squad_t_me_KANAL_aka.zip")) == ([([1], "Kill Squad", False)], [])
     # Verschiedene Quellen gehören nicht zusammen, eigene Texte und Fremdes zählen nicht
-    assert ordnen(bild(1, "Ork"), datei(2, "a.zip", quelle="A"), datei(3, "b.zip", quelle="B")) == ([([1, 2], "Ork", True), ([3], "b", False)], [])
+    assert ordnen(bild(1, "Ork"), datei(2, "a.zip", quelle="A"), datei(3, "b.zip", quelle="B")) == ([([1, 2], "Ork", True), ([3], "B", False)], [])
     assert ordnen(text(1, "⬇️ 35 %", False), datei(2, "x.exe")) == ([], [])
     assert ordnen(text(1, "Ork Boss"), datei(2, "a.zip")) == ([([1, 2], "Ork Boss", True)], [])
 

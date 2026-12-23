@@ -87,7 +87,7 @@ class Lager:
         self.heap, self.vorne, self.nr = [], {}, 0
         self.neu = threading.Condition()
         self.ende = False
-        self.pakete = {}
+        self.pakete, self.ids = {}, {}
         self.inhalt = {d: (sig, h) for d, sig, h in self.db.execute("SELECT datei, sig, h FROM inhalt")}
         for d, sig, ok, m in self.db.execute("SELECT datei, sig, ok, masse FROM vorschau"):
             self.vorschau[d] = (sig, ok, json.loads(m) if m else None)
@@ -119,6 +119,7 @@ class Lager:
                 self.db.executemany("INSERT OR IGNORE INTO modell(pfad) VALUES(?)", [(m["path"],) for m in L])
                 ids = dict(self.db.execute("SELECT pfad,id FROM modell"))
                 self.db.execute("COMMIT")
+            self.ids = ids
             self.vergleichen(D, [m for m in L if m["path"].startswith("00_Eingang/") and not self.stand.get(ids[m["path"]], {}).get("c")])
             with self.sperre:
                 art = {}
@@ -217,6 +218,14 @@ class Lager:
                         belegt |= z[i][0]
                 m["doppelt"] = {"von": len(fs), "da": len(fs) - len(fehlt), "neu": sorted(fehlt)[:50], "wo": [[i, len(z[i][0])] for i in wer[:4]], "orte": len(wer)}
             c, g, s1, s2, gut = lerner.fragen(lernen.woerter(m, namen.get(m["i"], [])))
+            # Ein aufgeteiltes Paket gibt weiter, wohin es schon einsortiert war
+            paket = self.stand.get(self.ids.get("/".join(m["path"].split("/")[:2])), {}) if m["path"].count("/") > 1 else {}
+            if paket.get("c") and not m["doppelt"] and "auto" not in self.stand.get(m["i"], {}):
+                art = paket.get("g") or "Sonstiges"
+                if art == "Sonstiges" and gut and c == paket["c"] and s2 >= .5:
+                    art = g
+                self.setzen(m["i"], {"c": paket["c"], "g": art, "auto": int(time.time()), "vt": "Aus dem Paket übernommen"})
+                continue
             if not gut or s1 < .7:
                 continue
             warum = "Erkannt an: " + ", ".join(gut)

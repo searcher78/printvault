@@ -35,7 +35,7 @@ Die Sitzung in `/data/telegram` ist ein **voller Zugang zum Telegram-Konto**: ni
 
 ## Ordner
 
-`Bereich/Art/Modell/…` oder `Bereich/Modell/…`. Was in `00_Eingang` oder `_Prüfen` liegt, erscheint unter „Zu klären“, `_Duplikate` wird übersprungen. Neues aus dem Eingang wird nur in der Datenbank einsortiert, die Dateien bleiben liegen.
+`Bereich/Art/Modell/…` oder `Bereich/Modell/…`. Was in `00_Eingang` oder `_Prüfen` liegt, erscheint unter „Zu klären“. Klingt ein Ordner im Eingang nach einem Monatspaket („October 2026“, „Release“, „Bundle“), wird jeder Unterordner ein eigenes Modell, sonst bleibt alles zusammen. `_Duplikate` wird übersprungen. Neues aus dem Eingang wird nur in der Datenbank einsortiert, die Dateien bleiben liegen.
 
 ## Entwickeln
 
