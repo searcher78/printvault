@@ -50,7 +50,7 @@ log = logging.getLogger("printvault")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS datei(id INTEGER PRIMARY KEY AUTOINCREMENT, pfad TEXT UNIQUE NOT NULL, groesse INT, mtime INT, da INT DEFAULT 1);
-CREATE TABLE IF NOT EXISTS modell(id INTEGER PRIMARY KEY AUTOINCREMENT, pfad TEXT UNIQUE NOT NULL);
+CREATE TABLE IF NOT EXISTS modell(id INTEGER PRIMARY KEY AUTOINCREMENT, pfad TEXT UNIQUE NOT NULL, seit INT);
 CREATE TABLE IF NOT EXISTS stand(modell INTEGER PRIMARY KEY, j TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS vorschau(datei INTEGER PRIMARY KEY, sig TEXT, ok INT, masse TEXT);
 CREATE TABLE IF NOT EXISTS inhalt(datei INTEGER PRIMARY KEY, sig TEXT, h TEXT);
@@ -82,6 +82,8 @@ class Lager:
         self.db = sqlite3.connect(os.path.join(DATA, "printvault2.db"), check_same_thread=False, isolation_level=None)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        if "seit" not in [r[1] for r in self.db.execute("PRAGMA table_info(modell)")]:
+            self.db.execute("ALTER TABLE modell ADD COLUMN seit INT")
         self.dateien, self.modelle, self.vorschau, self.stand, self.art = {}, {}, {}, {}, {}
         self.version, self.liest, self.zuletzt, self.gesperrt = 0, False, 0, []
         self.heap, self.vorne, self.nr = [], {}, 0
@@ -116,15 +118,19 @@ class Lager:
             L = scan.modelle([(i, p, g) for i, (p, g, _) in sorted(D.items())])
             with self.sperre:
                 self.db.execute("BEGIN")
-                self.db.executemany("INSERT OR IGNORE INTO modell(pfad) VALUES(?)", [(m["path"],) for m in L])
+                # Beim allerersten Einlesen ist alles „neu“, dann zählt das Datum der Dateien (siehe datieren)
+                seit = int(t) if self.db.execute("SELECT 1 FROM modell LIMIT 1").fetchone() else None
+                self.db.executemany("INSERT OR IGNORE INTO modell(pfad,seit) VALUES(?,?)", [(m["path"], seit) for m in L])
                 ids = dict(self.db.execute("SELECT pfad,id FROM modell"))
                 self.db.execute("COMMIT")
+            self.datieren(L, D)
             self.ids = ids
             self.vergleichen(D, [m for m in L if m["path"].startswith("00_Eingang/") and not self.stand.get(ids[m["path"]], {}).get("c")])
             with self.sperre:
+                seit = dict(self.db.execute("SELECT pfad,seit FROM modell"))
                 art = {}
                 for m in L:
-                    m["i"] = ids[m["path"]]
+                    m["i"], m["seit"] = ids[m["path"]], seit[m["path"]]
                     for p in m["parts"]:
                         if m["d"] == "SLA" and p["g"] in ("Köpfe", "Körper", "Beine"):
                             art[p["id"]] = "liegt"
@@ -140,6 +146,24 @@ class Lager:
             log.exception("Einlesen fehlgeschlagen")
         finally:
             self.liest = False
+
+    def datieren(self, L, D):
+        """Modelle ohne Importdatum bekommen den Tag, an dem ihre Dateien auf dieser Platte angelegt wurden."""
+        ohne = {p for p, in self.db.execute("SELECT pfad FROM modell WHERE seit IS NULL")}
+        neu = []
+        for m in L:
+            if m["path"] not in ohne:
+                continue
+            zeit = []
+            for f in [v[0] for p in m["parts"] for v in p["v"]] + list(m["img"]):
+                with contextlib.suppress(OSError):
+                    zeit.append(int(os.stat(os.path.join(FILES, D[f][0])).st_ctime))
+            neu.append((min(zeit, default=int(time.time())), m["path"]))
+        if neu:
+            with self.sperre:
+                self.db.execute("BEGIN")
+                self.db.executemany("UPDATE modell SET seit=? WHERE pfad=?", neu)
+                self.db.execute("COMMIT")
 
     def vergleichen(self, D, neu):
         """Prüfsummen für neue Dateien und für alles, was genauso groß ist. Der Rest kann nicht gleich sein."""
@@ -341,7 +365,7 @@ class Lager:
                     f=m["f"], b=m["size"], s=m["s"], u=m["u"], x=m["x"], t=z.get("t", []), o=m["path"], p=len(m["parts"]),
                     cv=cover if isinstance(cover, int) and self.zeichenbar(cover) else 0, eigen=z.get("eigen", 0) if cover == "eigen" else 0,
                     std=[f for f in m["cover"] if self.zeichenbar(f)], img=m["img"], w=z.get("w", 0), k=z.get("k", 0), v=z.get("v") or (m.get("vor") or [None])[0],
-                    vt=z.get("vt") or (m.get("vor") or ["", ""])[1], a=z.get("auto", 0) if z.get("c") else 0, dp=m.get("doppelt"), e=int(m["path"].startswith("00_Eingang/")))
+                    vt=z.get("vt") or (m.get("vor") or ["", ""])[1], a=z.get("auto", 0) if z.get("c") else 0, ab=m["seit"] or 0, dp=m.get("doppelt"), e=int(m["path"].startswith("00_Eingang/")))
 
     def teile_json(self, m):
         return [[p["id"], p["n"], p["g"], p["fig"], [[f, e, s, g] for f, e, s, g in p["v"]], (self.vorschau.get(p["id"]) or (0, 0, None))[2]] for p in m["parts"]]

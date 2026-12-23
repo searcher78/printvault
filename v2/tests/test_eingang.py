@@ -203,3 +203,36 @@ def test_gleicher_inhalt(tmp_path, monkeypatch):
     os.utime(f / "00_Eingang/Nur Name/kopf.stl", (1, 1))
     lager.einlesen()
     assert len(gelesen) == 1 and dp()["Nur Name"] == ("Boss", 1, 2, ["arm.stl"])
+
+
+def test_importdatum(tmp_path, monkeypatch):
+    """Alter Bestand bekommt das Dateidatum, Neues den Zeitpunkt des Einlesens, und beides bleibt danach stehen."""
+    import sqlite3
+
+    import main
+    f = tmp_path / "files"
+    (f / "Miniaturen/Orks/Alt").mkdir(parents=True)
+    (f / "Miniaturen/Orks/Alt/a.stl").write_bytes(b"a" * 90)
+    for k, v in {"FILES": f, "DATA": tmp_path / "d", "THUMBS": tmp_path / "d/v", "EIGENE": tmp_path / "d/e"}.items():
+        monkeypatch.setattr(main, k, str(v))
+    (tmp_path / "d").mkdir()
+    with sqlite3.connect(tmp_path / "d/printvault2.db") as db:  # Datenbank der Fassung ohne Datum
+        db.execute("CREATE TABLE modell(id INTEGER PRIMARY KEY AUTOINCREMENT, pfad TEXT UNIQUE NOT NULL)")
+        db.execute("INSERT INTO modell(id,pfad) VALUES(7,'Miniaturen/Orks/Alt')")
+    db.close()
+    lager = main.Lager()
+    echt = time.time
+    monkeypatch.setattr(main.time, "time", lambda: echt() + 5000)
+    lager.einlesen()
+    alt = lager.modelle[7]["seit"]
+    assert abs(alt - echt()) < 60
+    (f / "Miniaturen/Orks/Neu").mkdir()
+    (f / "Miniaturen/Orks/Neu/b.stl").write_bytes(b"b" * 80)
+    lager.einlesen()
+    zeit = lambda: {m["n"]: lager.modell_json(m)["ab"] for m in lager.modelle.values()}
+    z = zeit()
+    assert z["Alt"] == alt and abs(z["Neu"] - echt() - 5000) < 60
+    monkeypatch.setattr(main.time, "time", lambda: echt() + 90000)
+    (f / "Miniaturen/Orks/Alt/c.stl").write_bytes(b"c" * 70)
+    lager.einlesen()
+    assert zeit() == z

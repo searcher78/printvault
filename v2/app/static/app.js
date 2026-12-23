@@ -14,8 +14,8 @@ const I = {
 };
 const svg = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
 let M = [], T = {}, info = {}, geladen = '';
-const S = { tab: 'modelle', q: '', cat: '', grp: '', f: {}, liste: false, n: 48, blatt: false, offen: null, bild: 0, teile: null, tq: '', tg: '', wahl: new Set(), sup: true };
-try { S.liste = localStorage.pvListe === '1'; } catch { /* privater Modus */ }
+const S = { tab: 'modelle', q: '', cat: '', grp: '', f: {}, liste: false, n: 48, blatt: false, offen: null, bild: 0, teile: null, tq: '', tg: '', wahl: new Set(), sup: true, sort: 'name' };
+try { S.liste = localStorage.pvListe === '1'; S.sort = ['neu', 'alt'].includes(localStorage.pvSort) ? localStorage.pvSort : 'name'; } catch { /* privater Modus */ }
 const breit = () => innerWidth >= 820;
 const mm = (i) => M.find((m) => m.i === i);
 const zahl = (n, a, b) => `${n.toLocaleString('de-DE')} ${n === 1 ? a : b}`;
@@ -59,7 +59,20 @@ function treffer() {
     }
     P.sort((a, b) => a[2] - b[2]);
   }
-  return { alle: S.grp ? C.filter((m) => m.g === S.grp) : C, gruppen: z, P, an };
+  const alle = S.grp ? C.filter((m) => m.g === S.grp) : C;
+  if (S.sort !== 'name') alle.sort((a, b) => S.sort === 'neu' ? b.ab - a.ab : a.ab - b.ab);
+  return { alle, gruppen: z, P, an };
+}
+const tag = (s) => {
+  const d = new Date(s * 1000), H = new Date(), G = new Date(H.getFullYear(), H.getMonth(), H.getDate() - 1);
+  return !s ? 'Unbekannt' : d.toDateString() === H.toDateString() ? 'Heute' : d.toDateString() === G.toDateString() ? 'Gestern' : d.toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' });
+};
+function kacheln(L) {
+  let zuletzt = '';
+  return L.map((m) => {
+    const t = S.sort === 'name' ? '' : tag(m.ab), k = t !== zuletzt ? `<h2 class="tag">${t}</h2>` : '';
+    zuletzt = t; return k + (S.liste ? reihe : kachel)(m);
+  }).join('');
 }
 
 // ---------- Bilder
@@ -117,9 +130,9 @@ function ergebnis() {
 ${info.gesperrt?.length && !S.q && !S.cat ? `<p class="hinweis">${zahl(info.gesperrt.length, 'Ordner ist', 'Ordner sind')} für PrintVault nicht lesbar.</p>` : ''}
 ${r.P.length ? `<div class="stand"><span>${zahl(r.P.length, 'Einzelteil', 'Einzelteile')}</span></div><div class="liste">${r.P.slice(0, kurz).map(([m, p]) => `<button class="reihe" data-a="teil-auf" data-i="${m.i}" data-p="${p[0]}"><span class="b">${teilBild(p)}</span><div><h3>${h(p[1])}</h3><small>${h([fig(p), mass(p[5]), m.n].filter(Boolean).join(' · '))}</small></div></button>`).join('')}
 ${r.P.length > kurz ? [...je].slice(0, 4).map(([m, n]) => knopf('teile', `${n} in „${h(m.n)}“ zeigen`, 'breit', { i: m.i, q: S.q })).join('') : ''}</div>` : ''}
-<div class="stand"><span aria-live="polite">${zahl(r.alle.length, 'Modell', 'Modelle')}</span>${r.an.length || S.q ? knopf('leer', 'Filter löschen', 'link') : ''}</div>
+<div class="stand"><span aria-live="polite">${zahl(r.alle.length, 'Modell', 'Modelle')}</span>${r.an.length || S.q ? knopf('leer', 'Filter löschen', 'link') : ''}<select class="sort" id="sort" aria-label="Sortieren">${[['name', 'Nach Name'], ['neu', 'Neueste zuerst'], ['alt', 'Älteste zuerst']].map(([k, b]) => `<option value="${k}"${S.sort === k ? ' selected' : ''}>${b}</option>`).join('')}</select></div>
 ${!r.alle.length && !r.P.length ? `<div class="inhalt"><h2>${M.length ? 'Nichts gefunden' : 'Noch keine Modelle'}</h2><p>${M.length ? 'Versuch ein kürzeres Wort oder lösche die Filter.' : info.liest ? 'Die Ordner werden gerade zum ersten Mal eingelesen. Das dauert ein paar Minuten.' : 'Im eingebundenen Ordner liegen keine Dateien, oder PrintVault darf ihn nicht lesen.'}</p></div>` : ''}
-<div class="${S.liste ? 'liste' : 'kacheln'}">${r.alle.slice(0, S.n).map(S.liste ? reihe : kachel).join('')}</div>
+<div class="${S.liste ? 'liste' : 'kacheln'}">${kacheln(r.alle.slice(0, S.n))}</div>
 ${r.alle.length > S.n ? `<div class="zeile" style="padding-bottom:28px">${knopf('mehr', 'Mehr anzeigen', 'breit')}</div>` : ''}`;
   bilder(el);
 }
@@ -265,7 +278,7 @@ ${B.length > 1 ? `<div class="minis">${B.slice(0, 12).map((f) => knopf('bild', `
 ${bambu && breit() && m.d !== 'SLA' ? `<a class="breit ak" href="bambustudio://open?file=${encodeURIComponent(url(bambu))}">In Bambu Studio öffnen</a>` : ''}
 ${knopf('alles', `Alles laden (${gr(m.b)})`, 'breit rand')}</div>
 <div class="stapel"><h2>Dateien</h2><div>${h(m.x.map((x) => `${x[1]} ${x[0] === 'Bilder' && x[1] === 1 ? 'Bild' : x[0]}`).join(' · '))}</div>
-<div>${m.s && m.u ? 'Mit und ohne Stützen vorhanden' : m.s ? 'Mit Stützen vorhanden' : m.u ? 'Ohne Stützen' : 'Keine Angabe zu Stützen'}</div><div class="pfad">${h(m.o)}</div></div>
+<div>${m.s && m.u ? 'Mit und ohne Stützen vorhanden' : m.s ? 'Mit Stützen vorhanden' : m.u ? 'Ohne Stützen' : 'Keine Angabe zu Stützen'}</div>${m.ab ? `<div>Hinzugefügt: ${tag(m.ab)}</div>` : ''}<div class="pfad">${h(m.o)}</div></div>
 ${[m.g === 'Sonstiges' ? '' : m.g, m.by, ...m.t].some(Boolean) ? `<div class="stapel"><h2>Ähnliches finden</h2><div class="umbruch">${[m.g === 'Sonstiges' ? '' : m.g, m.by, ...m.t].filter(Boolean).map((t) => knopf('stich', h(t), 'chip', { t })).join('')}</div></div>` : ''}
 <div class="stapel"><h2>Ändern</h2><label class="feld">Name<input data-f="n" value="${h(m.n)}" maxlength="200"></label>
 <label class="feld">Einordnung<select data-f="ort">${m.c === '?' ? '<option value="">Bitte wählen</option>' : ''}${G.map((g) => `<option value="${h(g)}"${g === m.c + '/' + m.g ? ' selected' : ''}>${h(g.replace('/', ' › '))}</option>`).join('')}</select></label>
@@ -396,6 +409,7 @@ document.addEventListener('input', (e) => {
   if (e.target.id === 'tq') { S.tq = e.target.value; S.tg = ''; clearTimeout(uhr); uhr = setTimeout(teileListe, 120); }
 });
 document.addEventListener('change', (e) => {
+  if (e.target.id === 'sort') { S.sort = e.target.value; S.n = 48; try { localStorage.pvSort = S.sort; } catch { /* egal */ } ergebnis(); $('#roll').scrollTop = 0; $('#sort').focus(); return; }
   const f = e.target.dataset?.f, v = e.target.value; if (!f || !S.offen) return;
   versuch(async () => {
     if (f === 'n') await setze(S.offen, { n: v.trim() || null });

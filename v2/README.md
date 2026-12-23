@@ -5,6 +5,7 @@ Weboberfläche für eine geordnete 3D-Druck-Sammlung, für Browser und Handy. L�
 - Ein Set ist eine Kachel. Einzelne Teile lassen sich mit Bild auswählen und zusammen laden.
 - Vorschaubilder entstehen selbst: mitgeliefertes Foto, Bild aus der 3MF, zusammengebautes Modell oder die vier größten Teile. STL, OBJ, 3MF, STEP sowie die Bilder in CTB und GOO.
 - Teile werden aus den Dateinamen nach Körperteil, Figur und Nummer sortiert. Mit und ohne Stützen gilt als ein Teil.
+- Modelle nach Name oder Importdatum sortieren. Bestand aus der Zeit davor bekommt einmalig das Datum, an dem seine Dateien auf der Platte angelegt wurden.
 - Eingang (optional): Archive (ZIP, RAR, 7z, mehrteilig) werden entpackt, neue Modelle anhand der vorhandenen Ordnung einsortiert oder vorgeschlagen, Dateien lassen sich im Browser hinzufügen.
 - Doppeltes aus dem Eingang wird am Inhalt erkannt, auch wenn Dateien umbenannt wurden (Prüfsumme, über 8 MB mit Stichproben). Es wird nur gemeldet und auf Wunsch nach `_Duplikate` gelegt, nie gelöscht.
 - Telegram (optional): Beiträge, die man an den eigenen privaten Kanal „PrintVault“ weiterleitet, lädt der Server direkt in den Eingang, mit Bild und Namen. Abgebrochenes geht dort weiter, wo es aufgehört hat, der Stand erscheint als Antwort im Kanal.
