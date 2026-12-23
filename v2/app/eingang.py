@@ -39,6 +39,10 @@ def sauber(name, laenge=150):
     return (s.strip() + p + e) or "Ohne Namen"
 
 
+def annehmbar(name):
+    return ext(name) in ERLAUBT or bool(BAND.match(name))
+
+
 def frei(pfad):
     """Hängt (2), (3) … an, bis der Name noch nicht vergeben ist."""
     if not os.path.lexists(pfad):

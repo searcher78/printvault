@@ -34,7 +34,8 @@ from starlette.staticfiles import StaticFiles
 
 import lernen
 import scan
-from eingang import ERLAUBT, Eingang, frei, sauber
+import telegram
+from eingang import Eingang, annehmbar, frei, sauber
 from teile import IMAGE, MESH, ext
 
 FILES = os.getenv("FILES_DIR", "/files")
@@ -339,7 +340,7 @@ class Lager:
     def fortschritt(self):
         c = [f for m in self.modelle.values() for f in m["cover"] if self.zeichenbar(f)]
         t = [p["id"] for m in self.modelle.values() for p in m["parts"] if self.zeichenbar(p["id"])]
-        return dict(eingang=E.stand() if E else {"an": False}, version=self.version, liest=self.liest, zuletzt=self.zuletzt, gesperrt=self.gesperrt[:50], dateien=len(self.dateien),
+        return dict(eingang=E.stand() if E else {"an": False}, telegram=T.stand() if T else {"an": False}, version=self.version, liest=self.liest, zuletzt=self.zuletzt, gesperrt=self.gesperrt[:50], dateien=len(self.dateien),
                     cover=[sum(1 for f in c if self.fertig(f)), len(c)], teile=[sum(1 for f in t if self.fertig(f)), len(t)])
 
     def setzen(self, i, neu):
@@ -353,6 +354,7 @@ class Lager:
 
 L: Lager = None
 E: Eingang = None
+T: telegram.Telegram = None
 SICHER = .93  # ab dieser nachgemessenen Trefferquote wird ohne Rückfrage einsortiert
 
 
@@ -479,7 +481,7 @@ async def hochladen(req):
         raise HTTPException(409, "Der Eingang ist noch nicht verbunden")
     name, ordner = (unquote(req.headers.get(k, "")) for k in ("x-name", "x-ordner"))
     name = sauber(name)
-    if ext(name) not in ERLAUBT and not re.search(r"\.(?:[rz]\d\d|(?:7z|zip|rar)\.\d{3})$", name, re.I):
+    if not annehmbar(name):
         raise HTTPException(400, f"Mit „{name}“ kann PrintVault nichts anfangen")
     if int(req.headers.get("content-length") or 0) + 5_000_000_000 > shutil.disk_usage(EINGANG).free:
         raise HTTPException(507, "Der Speicherplatz reicht nicht")
@@ -513,6 +515,16 @@ async def hochladen(req):
             os.unlink(tmp)
         E.los.set()
     return JSONResponse({"ok": True})
+
+
+async def telegram_tun(req):
+    d = await nur_json(req)
+    if not E.an:
+        raise HTTPException(409, "Der Eingang ist noch nicht verbunden")
+    try:
+        return js(req, await T.tun(req.path_params["was"], d))
+    except telegram.Fehler as e:
+        raise HTTPException(400, str(e))
 
 
 async def doppelt(req):
@@ -653,7 +665,7 @@ async def fehler(req, e):
 
 @contextlib.asynccontextmanager
 async def leben(app):
-    global L, E
+    global L, E, T
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     L = Lager()
     threading.Thread(target=L.arbeiter, daemon=True).start()
@@ -663,6 +675,8 @@ async def leben(app):
             time.sleep(.5)
         L.einlesen()
     E = Eingang(EINGANG, neues)
+    T = telegram.Telegram(DATA, E)
+    T.start()
 
     async def takt():
         while True:
@@ -672,6 +686,7 @@ async def leben(app):
     t = asyncio.create_task(takt())
     yield
     t.cancel()
+    await T.ende()
     L.ende = E.ende = True
     E.los.set()
     with L.neu:
@@ -688,6 +703,7 @@ app = Starlette(lifespan=leben, exception_handlers={HTTPException: fehler}, rout
     Route("/api/einlesen", neu_einlesen, methods=["POST"]),
     Route("/api/hochladen", hochladen, methods=["POST"]),
     Route("/api/doppelt", doppelt, methods=["POST"]),
+    Route("/api/telegram/{was}", telegram_tun, methods=["POST"]),
     Route("/api/paket", paket, methods=["POST"]),
     Route("/bild/{f:int}.webp", bild),
     Route("/eigen/{i:int}.webp", eigenes_bild),

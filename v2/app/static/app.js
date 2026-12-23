@@ -162,6 +162,42 @@ function eingangTeil() {
 ${E.fehler?.length ? `<div class="stapel"><h2>Nicht entpackt</h2>${E.fehler.map(([n, g]) => `<p class="hinweis" style="margin:0"><b>${h(n)}</b><br>${h(g)}</p>`).join('')}</div>` : ''}
 ${A.length ? `<div><h2>Automatisch einsortiert</h2><small>Stimmt etwas nicht, öffne es und ändere die Einordnung. Daraus lernt PrintVault.</small><div class="liste" style="padding:0">${A.map(reihe).join('')}</div></div>` : ''}`;
 }
+// Telegram: Anmeldung und laufende Downloads. Eingaben bleiben in TG.f, damit sie beim Wechsel in die Telegram-App nicht verloren gehen
+const TG = { auf: false, f: {}, warten: false };
+const tgFeld = (k, name, art) => `<label class="feld">${name}<input data-tg="${k}" value="${h(TG.f[k] || '')}" autocapitalize="off" autocorrect="off" spellcheck="false" ${art}></label>`;
+function telegramTeil() {
+  const t = info.telegram || {}; if (!t.an) return '';
+  const tat = (was, text, art = 'breit ak') => knopf('tg', TG.warten ? 'Einen Moment …' : text, art, { was });
+  const hin = t.hinweis ? `<p class="hinweis" style="margin:0">${h(t.hinweis)}</p>` : '';
+  const kasten = (x) => `<div class="tgkasten"><h2>Telegram</h2>${hin}${x}</div>`;
+  if (t.schritt === 'code') return kasten(`${tgFeld('code', 'Code', 'inputmode="numeric" autocomplete="one-time-code"')}${tat('anmelden', 'Anmelden')}${tat('abbrechen', 'Abbrechen', 'breit rand')}`);
+  if (t.schritt === 'passwort') return kasten(`${tgFeld('passwort', 'Telegram-Passwort', 'type="password" autocomplete="off"')}${tat('passwort', 'Anmelden')}${tat('abbrechen', 'Abbrechen', 'breit rand')}`);
+  if (t.schritt !== 'an') {
+    if (!TG.auf) return `${hin}${knopf('tg-auf', 'Telegram verbinden', 'breit rand')}`;
+    return kasten(`<p class="mu">Danach leitest du Beiträge in Telegram an deinen eigenen Kanal „PrintVault“ weiter, und die Dateien landen hier. Den Kanal legt PrintVault selbst an.</p>
+<ol class="mu"><li>Öffne <a href="https://my.telegram.org/apps" target="_blank" rel="noopener noreferrer">my.telegram.org</a> und melde dich mit deiner Nummer an. Der Code kommt in die Telegram-App.</li><li>Wähle „API development tools“. Bei „App title“ und „Short name“ genügt „printvault“, bei „Platform“ passt „Other“. Der Rest kann leer bleiben.</li><li>Kopiere „App api_id“ und „App api_hash“ hierher.</li></ol>
+${tgFeld('api_id', 'api_id', 'inputmode="numeric" autocomplete="off"')}${tgFeld('api_hash', 'api_hash', 'autocomplete="off"')}${tgFeld('telefon', 'Telefonnummer deines Telegram-Kontos', 'type="tel" autocomplete="tel" placeholder="+49 …"')}
+${tat('code', 'Code anfordern')}<small>Die Anmeldung gibt Zugriff auf dein ganzes Telegram-Konto. Sie bleibt auf diesem Server, und PrintVault liest nur den einen Kanal.</small>${knopf('tg-zu', 'Abbrechen', 'breit rand')}`);
+  }
+  const wort = (a) => a.grund ? (a.zustand === 'fehler' ? 'Nicht geladen: ' : a.zustand === 'geladen' ? 'Nicht entpackt: ' : 'Unterbrochen, neuer Versuch folgt: ') + a.grund
+    : { wartet: 'In der Warteschlange', laedt: `${Math.floor(a.da / (a.von || 1) * 100)} % von ${gr(a.von)}`, ablegen: 'Wird abgelegt', geladen: 'Wird entpackt', fertig: 'Liegt im Eingang' }[a.zustand];
+  return kasten(`${t.offline ? '<p class="hinweis" style="margin:0">Telegram ist gerade nicht erreichbar. PrintVault versucht es weiter.</p>' : ''}
+${t.auftraege.map((a) => `<div class="auftrag"><h3>${h(a.name)}</h3><small>${h(wort(a))}</small>${a.zustand === 'laedt' ? `<progress max="1" value="${a.da / (a.von || 1)}"></progress>` : ''}${a.zustand === 'fehler' ? knopf('tg', 'Erneut versuchen', 'link', { was: 'nochmal', nr: a.nr }) : ''}</div>`).join('') || '<p class="mu">Verbunden. Leite einen Beitrag an deinen Kanal „PrintVault“ weiter, dann erscheint er hier.</p>'}
+<div class="umbruch">${t.link ? `<a class="link" href="${h(t.link)}" target="_blank" rel="noopener noreferrer">Kanal öffnen</a>` : ''}${t.hinweis ? knopf('tg', 'Kanal neu anlegen', 'link', { was: 'kanal' }) : ''}${knopf('tg-weg', TG.weg ? 'Wirklich trennen' : 'Trennen', 'link')}</div>`);
+}
+function telegramMalen() {
+  const e = $('#tg'); if (e && !e.contains(document.activeElement?.matches('input') ? document.activeElement : null)) e.innerHTML = telegramTeil();
+}
+async function telegramTun(was, d = {}) {
+  if (TG.warten) return;
+  document.activeElement?.blur?.(); TG.warten = true; telegramMalen();
+  try {
+    info.telegram = await api(`api/telegram/${was}`, d);
+    delete TG.f.code; delete TG.f.passwort;
+    if (info.telegram.schritt === 'an') Object.assign(TG, { auf: false, f: {} });
+  } finally { TG.warten = false; TG.weg = false; telegramMalen(); }
+  clearTimeout(takt.u); takt.u = setTimeout(takt, 3000);
+}
 let hoch = false, wahl;
 async function hochladen(D) {
   if (hoch || !D.length) return;
@@ -207,6 +243,7 @@ function klaerenSeite() {
 ${post.length ? `<article class="karte"><div class="in"><div class="kopfz"><h2>${zahl(post.length, 'Vorschlag', 'Vorschläge')} im Link</h2><small>Trägt bessere Namen und die passende Einordnung ein. Was noch unsortiert ist, bestätigst du danach selbst.</small></div>${knopf('post', 'Vorschläge eintragen', 'breit ak')}</div></article>` : ''}
 ${sicher.length > 1 ? knopf('alle-v', `Alle ${sicher.length} Vorschläge übernehmen`, 'breit ak') : ''}
 ${eingangTeil()}
+<div id="tg">${telegramTeil()}</div>
 <div class="karten">${L.map((m) => `<article class="karte"><button data-a="auf" data-i="${m.i}" aria-label="${h(m.n)} ansehen">${bild(m)}</span></button><div class="in"><div class="kopfz"><h2>${h(m.n)}</h2><small>${h(m.vt || zahl(m.f, 'Datei', 'Dateien'))}</small></div>
 ${m.dp ? vergleich(m) : ''}
 ${m.v ? knopf('ort', 'Stimmt: ' + h(m.v.filter((x) => x !== 'Sonstiges').join(' › ')), 'breit hell', { i: m.i, c: m.v[0], g: m.v[1] || 'Sonstiges' }) : ''}
@@ -345,11 +382,15 @@ const TUN = {
   sup: (d) => { S.sup = d.s === '1'; const o = $('#troll').scrollTop; teileListe(); $('#troll').scrollTop = o; },
   't-laden': () => versuch(async () => holen((await api('api/paket', { modell: S.teile, dateien: T[S.teile].filter((p) => S.wahl.has(p[0])).map((p) => datei(p)[0]) })).url)),
   alles: () => versuch(async () => holen((await api('api/paket', { modell: S.offen })).url)),
+  'tg-auf': () => { TG.auf = true; telegramMalen(); }, 'tg-zu': () => { Object.assign(TG, { auf: false, f: {} }); telegramMalen(); },
+  'tg-weg': () => { if (TG.weg) return versuch(() => telegramTun('trennen')); TG.weg = true; telegramMalen(); setTimeout(() => { TG.weg = false; telegramMalen(); }, 5000); },
+  tg: (d) => versuch(() => telegramTun(d.was, d.nr ? { nr: +d.nr } : { ...TG.f })),
   neu: () => versuch(async () => { await api('api/einlesen', {}); sag('Die Ordner werden neu eingelesen'); setTimeout(takt, 1500); }),
 };
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (b && TUN[b.dataset.a]) TUN[b.dataset.a](b.dataset, b); });
 let uhr;
 document.addEventListener('input', (e) => {
+  if (e.target.dataset.tg) TG.f[e.target.dataset.tg] = e.target.value;
   if (e.target.id === 'q') { S.q = e.target.value; S.n = 48; clearTimeout(uhr); uhr = setTimeout(() => { ergebnis(); $('#roll').scrollTop = 0; }, 120); }
   if (e.target.id === 'tq') { S.tq = e.target.value; S.tg = ''; clearTimeout(uhr); uhr = setTimeout(teileListe, 120); }
 });
@@ -362,6 +403,8 @@ document.addEventListener('change', (e) => {
     malen(); sag('Gespeichert');
   });
 });
+// Zurück aus Telegram: gleich nachsehen statt auf den nächsten Takt zu warten
+document.addEventListener('visibilitychange', () => { if (!document.hidden && info.telegram?.schritt === 'an') { clearTimeout(takt.u); takt(); } });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && zurueckTiefe()) history.back(); });
 let warBreit = breit(); addEventListener('resize', () => { if (breit() !== warBreit) { warBreit = breit(); malen(); } });
 
@@ -378,7 +421,7 @@ async function takt() {
   try {
     const n = await api('api/status'), masse = info.teile && n.teile[0] !== info.teile[0];
     const eAlt = JSON.stringify(info.eingang); info = n;
-    if (geladen === n.zuletzt + '' && !hoch && S.tab === 'klaeren' && !zurueckTiefe() && eAlt !== JSON.stringify(n.eingang)) malen();
+    if (geladen === n.zuletzt + '' && !hoch && S.tab === 'klaeren' && !zurueckTiefe() && eAlt !== JSON.stringify(n.eingang) && !document.activeElement?.matches('input,select')) malen(); else telegramMalen();
     const k = n.zuletzt + '';
     if (k !== geladen) {
       await nachladen(); geladen = k;
@@ -387,6 +430,6 @@ async function takt() {
     } else if (masse && S.teile) { T = await api('api/teile'); }
     lauf();
   } catch (e) { if (!M.length) $('#app').innerHTML = '<p class="laedt">PrintVault ist gerade nicht erreichbar.</p>'; }
-  clearTimeout(takt.u); takt.u = setTimeout(takt, info.liest || !M.length || info.eingang?.laeuft || Date.now() < warten ? 3000 : info.teile?.[0] < info.teile?.[1] ? 15000 : 60000);
+  clearTimeout(takt.u); takt.u = setTimeout(takt, info.liest || !M.length || info.eingang?.laeuft || Date.now() < warten || info.telegram?.auftraege?.some((a) => ['laedt', 'ablegen', 'geladen'].includes(a.zustand) && !a.grund) ? 3000 : info.teile?.[0] < info.teile?.[1] ? 15000 : 60000);
 }
 postLesen().then(takt);
