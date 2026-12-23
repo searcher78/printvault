@@ -274,7 +274,7 @@ def test_platz_und_abgemeldet(tmp_path, eingang, monkeypatch):
         await t.tun("weg", {"nr": 2})  # verworfen bleibt verworfen
         t.wach.set()
         await asyncio.sleep(.3)
-        assert [a["name"] for a in t.stand()["auftraege"]] == ["Elf.zip"]
+        assert [a["name"] for a in t.stand()["auftraege"]] == ["Elf"]
         monkeypatch.setattr(telegram, "RESERVE", 0)
         await t.tun("nochmal", {"nr": 1})
         await bis(lambda: zustand(t) == ["geladen"])
