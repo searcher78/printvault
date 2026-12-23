@@ -52,7 +52,23 @@ CREATE TABLE IF NOT EXISTS datei(id INTEGER PRIMARY KEY AUTOINCREMENT, pfad TEXT
 CREATE TABLE IF NOT EXISTS modell(id INTEGER PRIMARY KEY AUTOINCREMENT, pfad TEXT UNIQUE NOT NULL);
 CREATE TABLE IF NOT EXISTS stand(modell INTEGER PRIMARY KEY, j TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS vorschau(datei INTEGER PRIMARY KEY, sig TEXT, ok INT, masse TEXT);
+CREATE TABLE IF NOT EXISTS inhalt(datei INTEGER PRIMARY KEY, sig TEXT, h TEXT);
 """
+PROBE = 1 << 20
+
+
+def pruefsumme(pfad, groesse):
+    """Prüfsumme des Inhalts. Über 8 MB reichen acht gleichmäßig verteilte Stichproben von je 1 MB."""
+    h = hashlib.blake2b(digest_size=16)
+    with open(pfad, "rb") as f:
+        if groesse <= 8 * PROBE:
+            while b := f.read(PROBE):
+                h.update(b)
+        else:
+            for n in range(8):
+                f.seek((groesse - PROBE) * n // 7)
+                h.update(f.read(PROBE))
+    return h.hexdigest()
 
 
 class Lager:
@@ -71,6 +87,7 @@ class Lager:
         self.neu = threading.Condition()
         self.ende = False
         self.pakete = {}
+        self.inhalt = {d: (sig, h) for d, sig, h in self.db.execute("SELECT datei, sig, h FROM inhalt")}
         for d, sig, ok, m in self.db.execute("SELECT datei, sig, ok, masse FROM vorschau"):
             self.vorschau[d] = (sig, ok, json.loads(m) if m else None)
         for m, j in self.db.execute("SELECT modell, j FROM stand"):
@@ -101,6 +118,8 @@ class Lager:
                 self.db.executemany("INSERT OR IGNORE INTO modell(pfad) VALUES(?)", [(m["path"],) for m in L])
                 ids = dict(self.db.execute("SELECT pfad,id FROM modell"))
                 self.db.execute("COMMIT")
+            self.vergleichen(D, [m for m in L if m["path"].startswith("00_Eingang/") and not self.stand.get(ids[m["path"]], {}).get("c")])
+            with self.sperre:
                 art = {}
                 for m in L:
                     m["i"] = ids[m["path"]]
@@ -120,6 +139,29 @@ class Lager:
         finally:
             self.liest = False
 
+    def vergleichen(self, D, neu):
+        """Prüfsummen für neue Dateien und für alles, was genauso groß ist. Der Rest kann nicht gleich sein."""
+        groessen = {D[v[0]][1] for m in neu for p in m["parts"] for v in p["v"]} - {0}
+        nach = {}
+        for f, (_, g, _) in D.items():
+            if g in groessen:
+                nach.setdefault(g, []).append(f)
+        for g, fs in nach.items():
+            if len(fs) < 2:
+                continue
+            for f in fs:
+                sig = f"{g}-{D[f][2]}"
+                if self.inhalt.get(f, ("",))[0] == sig:
+                    continue
+                try:
+                    h = pruefsumme(os.path.join(FILES, D[f][0]), g)
+                except OSError as e:
+                    log.info("Kein Vergleich für %s: %s", D[f][0], e)
+                    continue
+                with self.sperre:
+                    self.inhalt[f] = (sig, h)
+                    self.db.execute("INSERT OR REPLACE INTO inhalt VALUES(?,?,?)", (f, sig, h))
+
     def einordnen(self):
         """Neues im Eingang mit dem vergleichen, was schon einsortiert ist."""
         namen, mid = {}, {}
@@ -136,10 +178,15 @@ class Lager:
             m["vor"], m["doppelt"] = None, ""
         if not neu:
             return
-        kenn = lambda f: (os.path.basename(self.dateien[f][0]).lower(), self.dateien[f][1])
+        name = lambda f: os.path.basename(self.dateien[f][0]).lower()
+
+        def kenn(f):
+            _, g, t = self.dateien[f]
+            sig, h = self.inhalt.get(f, ("", ""))
+            return (g, h if sig == f"{g}-{t}" else name(f))
         wo = {}
         for f, i in mid.items():
-            wo.setdefault(kenn(f), set()).add(i)
+            wo.setdefault(kenn(f), {}).setdefault(i, set()).add(name(f))
         frisch = {m["i"] for m in neu}
         bsp = []
         for m in self.modelle.values():
@@ -152,12 +199,13 @@ class Lager:
             fs = [v[0] for p in m["parts"] for v in p["v"]]
             z = {}
             for f in fs:
-                for i in wo[kenn(f)]:
+                for i, nn in wo[kenn(f)].items():
                     if i != m["i"] and (i not in frisch or i < m["i"]):
-                        z[i] = z.get(i, 0) + 1
+                        a, b = z.get(i, (0, 0))
+                        z[i] = (a + 1, b + (name(f) in nn))  # bei Gleichstand entscheidet der Name
             if z:
                 i = max(z, key=z.get)
-                if z[i] >= .8 * len(fs):
+                if z[i][0] >= .8 * len(fs):
                     m["doppelt"] = self.stand.get(i, {}).get("n") or self.modelle[i]["n"]
             c, g, s1, s2, gut = lerner.fragen(lernen.woerter(m, namen.get(m["i"], [])))
             if not gut or s1 < .7:

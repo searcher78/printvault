@@ -6,6 +6,7 @@ Weboberfläche für eine geordnete 3D-Druck-Sammlung, für Browser und Handy. L�
 - Vorschaubilder entstehen selbst: mitgeliefertes Foto, Bild aus der 3MF, zusammengebautes Modell oder die vier größten Teile. STL, OBJ, 3MF, STEP sowie die Bilder in CTB und GOO.
 - Teile werden aus den Dateinamen nach Körperteil, Figur und Nummer sortiert. Mit und ohne Stützen gilt als ein Teil.
 - Eingang (optional): Archive (ZIP, RAR, 7z, mehrteilig) werden entpackt, neue Modelle anhand der vorhandenen Ordnung einsortiert oder vorgeschlagen, Dateien lassen sich im Browser hinzufügen.
+- Doppeltes aus dem Eingang wird am Inhalt erkannt, auch wenn Dateien umbenannt wurden (Prüfsumme, über 8 MB mit Stichproben). Es wird nur gemeldet und auf Wunsch nach `_Duplikate` gelegt, nie gelöscht.
 - Der Dateiordner wird **nur gelesen**, geschrieben wird allein in `00_Eingang`, wenn er unter `/eingang` eingebunden ist. Einordnung, Namen, Merkliste und eigene Fotos stehen in `/data`.
 
 ## Start
