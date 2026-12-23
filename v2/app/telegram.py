@@ -228,7 +228,7 @@ class Telegram:
     async def tun(self, was, d):
         """Eine Aktion aus der Oberfläche. Fehler kommen als Klartext, Eingaben landen nie im Protokoll."""
         f = {"code": self.code_anfordern, "anmelden": self.code_pruefen, "passwort": self.passwort_pruefen, "abbrechen": self.abbrechen,
-             "trennen": self.trennen, "kanal": self.kanal_neu, "nochmal": self.nochmal}.get(was)
+             "trennen": self.trennen, "kanal": self.kanal_neu, "nochmal": self.nochmal, "weg": self.weg}.get(was)
         if not f:
             raise Fehler("Unbekannte Aktion")
         async with self.sperre:
@@ -347,6 +347,11 @@ class Telegram:
                 a.update(zustand="wartet", grund="", versuche=0, faellig=0)
         self.merken()
         self.arbeit.set()
+
+    async def weg(self, d):
+        """Einen gescheiterten Download aus der Liste nehmen. Der Beitrag im Kanal bleibt."""
+        self.stand_["auftraege"] = [a for a in self.stand_["auftraege"] if a["nr"] != d.get("nr") or a["zustand"] != "fehler"]
+        self.merken()
 
     # ---------- Laufen
     def start(self):

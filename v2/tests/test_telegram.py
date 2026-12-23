@@ -268,6 +268,13 @@ def test_platz_und_abgemeldet(tmp_path, eingang, monkeypatch):
         t.wach.set()
         await bis(lambda: zustand(t) == ["fehler"])
         assert "Speicherplatz" in t.stand()["auftraege"][0]["grund"] and os.listdir(eingang.pfad) == []
+        Falsch.post[11] = datei(11, "Zwerg.zip", b"y" * 9)
+        t.wach.set()
+        await bis(lambda: zustand(t) == ["fehler", "fehler"])
+        await t.tun("weg", {"nr": 2})  # verworfen bleibt verworfen
+        t.wach.set()
+        await asyncio.sleep(.3)
+        assert [a["name"] for a in t.stand()["auftraege"]] == ["Elf.zip"]
         monkeypatch.setattr(telegram, "RESERVE", 0)
         await t.tun("nochmal", {"nr": 1})
         await bis(lambda: zustand(t) == ["geladen"])

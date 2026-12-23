@@ -31,13 +31,13 @@ Danach `http://<server>:8766` öffnen. Es gibt keine Anmeldung, also nur im eige
 
 ## Telegram
 
-Braucht den verbundenen Eingang. Verbunden wird im Browser unter „Zu klären“ mit eigener `api_id` und `api_hash` von my.telegram.org, Telefonnummer und Code. Den Kanal legt PrintVault an und liest nur diesen.
+Braucht den verbundenen Eingang. Verbunden wird im Browser unter „Einstellungen“, „Telegram“ mit eigener `api_id` und `api_hash` von my.telegram.org, Telefonnummer und Code. Den Kanal legt PrintVault an und liest nur diesen.
 
 Die Sitzung in `/data/telegram` ist ein **voller Zugang zum Telegram-Konto**: nicht weitergeben und nicht mitsichern. „Trennen“ meldet sie ab und löscht sie, das geht auch in Telegram unter Einstellungen, Geräte.
 
 ## Namen und Stichwörter
 
-Eingerichtet wird im Browser unter „Zu klären“ mit einem eigenen Schlüssel von platform.claude.com (Guthaben wird dort aufgeladen). Danach erst zehn Modelle ausprobieren oder gleich alle benennen, Neues auf Wunsch von selbst.
+Eingerichtet wird im Browser unter „Einstellungen“, „Namen und Stichwörter“ mit einem eigenen Schlüssel von platform.claude.com (Guthaben wird dort aufgeladen). Danach erst zehn Modelle ausprobieren oder gleich alle benennen, Neues auf Wunsch von selbst.
 
 - Verschickt werden je Modell bis zu vier kleine Vorschaubilder und bis zu 60 Dateinamen, nie 3D-Dateien oder eigene Fotos. Ordner, die mit „Eigene Figuren“ beginnen, werden ausgelassen.
 - Ordner und Dateien werden nicht umbenannt. Von Hand eingetragene Namen und Stichwörter gehen vor, außer man lässt ein einzelnes Modell ausdrücklich neu benennen.

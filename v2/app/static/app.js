@@ -11,10 +11,12 @@ const I = {
   such: '<circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/>', liste: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
   kacheln: '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/>', filter: '<path d="M4 7h16M7 12h10M10 17h4"/>', merk: '<path d="M6 4h12v16l-6-4-6 4z"/>',
   frage: '<path d="M9 9a3 3 0 1 1 4 2.8c-.7.3-1 .8-1 1.7v.5M12 18h.01"/>', rueck: '<path d="M15 5 8 12l7 7"/>', haken: '<path d="M5 12.5 10 17.5 19 7"/>',
+  neu: '<path d="M12 4v11M7 10.5l5 5 5-5M4 20h16"/>', weiter: '<path d="m9 5 7 7-7 7"/>',
+  rad: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.8 1.17V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0-1.17-2.8H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 2.8 1.18l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
 };
 const svg = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
 let M = [], T = {}, info = {}, geladen = '';
-const S = { tab: 'modelle', q: '', cat: '', grp: '', f: {}, liste: false, n: 48, blatt: false, offen: null, bild: 0, teile: null, tq: '', tg: '', wahl: new Set(), sup: true, sort: 'name' };
+const S = { tab: 'modelle', q: '', cat: '', grp: '', f: {}, liste: false, n: 48, blatt: false, offen: null, bild: 0, teile: null, tq: '', tg: '', wahl: new Set(), sup: true, sort: 'name', fach: '' };
 try { S.liste = localStorage.pvListe === '1'; S.sort = ['neu', 'alt'].includes(localStorage.pvSort) ? localStorage.pvSort : 'name'; } catch { /* privater Modus */ }
 const breit = () => innerWidth >= 820;
 const mm = (i) => M.find((m) => m.i === i);
@@ -105,21 +107,22 @@ const bilder = (w) => w.querySelectorAll('img[data-src]:not([src])').forEach((e)
 // ---------- Bausteine
 const knopf = (a, inh, c = '', d = {}, an) => `<button class="${c}" data-a="${a}"${Object.entries(d).map(([k, v]) => ` data-${k}="${h(v)}"`).join('')}${an === undefined ? '' : ` aria-pressed="${!!an}"`}>${inh}</button>`;
 const FILTER = [['Druckart', [['SLA', DRUCK.SLA], ['FDM', DRUCK.FDM]]], ['Im Ordner enthalten', [['sup', 'Mit Stützen'], ['uns', 'Ohne Stützen'], ['sli', 'Slicer-Projekt']]], ['Stand', [['done', 'Gedruckt'], ['open', 'Noch nicht gedruckt']]]];
-const TABS = () => { const o = M.filter((m) => m.c === '?').length; return [['modelle', 'Modelle', M.length - o, 'kacheln'], ['merk', 'Merkliste', M.filter((m) => m.w).length, 'merk'], ['klaeren', 'Zu klären', o, 'frage']]; };
+const TABS = () => { const o = M.filter((m) => m.c === '?').length; return [['modelle', 'Modelle', M.length - o, 'kacheln'], ['merk', 'Merkliste', M.filter((m) => m.w).length, 'merk'], ['neu', 'Neu', laufend(), 'neu'], ['klaeren', 'Zu klären', o + stoerungen().length, 'frage']]; };
+const kopf = (titel) => `<div class="titel"><h1>${titel}</h1>${knopf('einst', svg('rad'), 'eck nurschmal')}</div>`;
 const kachel = (m) => `<button class="kachel" data-a="auf" data-i="${m.i}">${bild(m)}${m.k ? '<span class="marke">Gedruckt</span>' : ''}</span><div><h3>${h(m.n)}</h3><small>${h(S.cat ? [m.d, zahl(m.f, 'Datei', 'Dateien')].filter(Boolean).join(' · ') : [ort(m), m.d].filter(Boolean).join(' · '))}</small></div></button>`;
 const reihe = (m) => `<button class="reihe" data-a="auf" data-i="${m.i}">${bild(m)}</span><div><h3>${h(m.n)}</h3><small>${h([ort(m), m.by, zahl(m.f, 'Datei', 'Dateien'), m.d].filter(Boolean).join(' · '))}</small></div></button>`;
 
 function seite() {
-  return `<nav class="seite" aria-label="Bereiche"><div class="marke">PrintVault</div><div class="block">${TABS().map((t) => knopf('tab', `<span>${t[1]}</span><span>${t[2]}</span>`, 'nav', { t: t[0] }, S.tab === t[0])).join('')}</div>
+  return `<nav class="seite" aria-label="Bereiche"><div class="marke">PrintVault</div><div class="block">${TABS().map((t) => knopf('tab', `<span>${t[1]}</span><span>${t[2]}</span>`, 'nav', { t: t[0] }, S.tab === t[0])).join('')}${knopf('einst', '<span>Einstellungen</span>', 'nav', {}, S.tab === 'einst')}</div>
 ${S.tab === 'modelle' ? FILTER.map(([n, l]) => `<div class="block"><small>${n}</small>${l.map(([k, b]) => knopf('filter', `<i></i>${b}`, 'haken', { k }, S.f[k])).join('')}</div>`).join('') : ''}
-<div class="block"><small id="lauf"></small>${knopf('neu', 'Neu einlesen', 'haken')}</div></nav>`;
+<div class="block"><small id="lauf"></small></div></nav>`;
 }
 
 function modelleSeite() {
   const an = Object.values(S.f).some(Boolean);
   const cats = [...new Set([...REIHE, ...M.map((m) => m.c)])].filter((c) => c !== '?' && M.some((m) => m.c === c));
   return `<header class="kopf"><div class="zeile"><label class="suche">${svg('such')}<input type="search" id="q" value="${h(S.q)}" placeholder="Modell oder Teil suchen" aria-label="Modell oder Teil suchen" autocomplete="off" enterkeyhint="search"></label>
-${knopf('ansicht', svg(S.liste ? 'kacheln' : 'liste'), 'eck')}${knopf('blatt', svg('filter'), 'eck nurschmal' + (an ? ' an' : ''))}</div>
+${knopf('blatt', svg('filter'), 'eck nurschmal' + (an ? ' an' : ''))}${knopf('einst', svg('rad'), 'eck nurschmal')}</div>
 <div class="leiste">${['', ...cats].map((c) => knopf('cat', h(c || 'Alle'), 'reiter', { c }, S.cat === c)).join('')}</div></header><main class="roll" id="roll"></main>`;
 }
 function ergebnis() {
@@ -130,7 +133,7 @@ function ergebnis() {
 ${info.gesperrt?.length && !S.q && !S.cat ? `<p class="hinweis">${zahl(info.gesperrt.length, 'Ordner ist', 'Ordner sind')} für PrintVault nicht lesbar.</p>` : ''}
 ${r.P.length ? `<div class="stand"><span>${zahl(r.P.length, 'Einzelteil', 'Einzelteile')}</span></div><div class="liste">${r.P.slice(0, kurz).map(([m, p]) => `<button class="reihe" data-a="teil-auf" data-i="${m.i}" data-p="${p[0]}"><span class="b">${teilBild(p)}</span><div><h3>${h(p[1])}</h3><small>${h([fig(p), mass(p[5]), m.n].filter(Boolean).join(' · '))}</small></div></button>`).join('')}
 ${r.P.length > kurz ? [...je].slice(0, 4).map(([m, n]) => knopf('teile', `${n} in „${h(m.n)}“ zeigen`, 'breit', { i: m.i, q: S.q })).join('') : ''}</div>` : ''}
-<div class="stand"><span aria-live="polite">${zahl(r.alle.length, 'Modell', 'Modelle')}</span>${r.an.length || S.q ? knopf('leer', 'Filter löschen', 'link') : ''}<select class="sort" id="sort" aria-label="Sortieren">${[['name', 'Nach Name'], ['neu', 'Neueste zuerst'], ['alt', 'Älteste zuerst']].map(([k, b]) => `<option value="${k}"${S.sort === k ? ' selected' : ''}>${b}</option>`).join('')}</select></div>
+<div class="stand"><span aria-live="polite">${zahl(r.alle.length, 'Modell', 'Modelle')}</span>${r.an.length || S.q ? knopf('leer', 'Filter löschen', 'link') : ''}<select class="sort" id="sort" aria-label="Sortieren">${[['name', 'Nach Name'], ['neu', 'Neueste zuerst'], ['alt', 'Älteste zuerst']].map(([k, b]) => `<option value="${k}"${S.sort === k ? ' selected' : ''}>${b}</option>`).join('')}</select>${knopf('ansicht', svg(S.liste ? 'kacheln' : 'liste'), 'sicht').replace('<button', `<button aria-label="${S.liste ? 'Als Kacheln zeigen' : 'Als Liste zeigen'}"`)}</div>
 ${!r.alle.length && !r.P.length ? `<div class="inhalt"><h2>${M.length ? 'Nichts gefunden' : 'Noch keine Modelle'}</h2><p>${M.length ? 'Versuch ein kürzeres Wort oder lösche die Filter.' : info.liest ? 'Die Ordner werden gerade zum ersten Mal eingelesen. Das dauert ein paar Minuten.' : 'Im eingebundenen Ordner liegen keine Dateien, oder PrintVault darf ihn nicht lesen.'}</p></div>` : ''}
 <div class="${S.liste ? 'liste' : 'kacheln'}">${kacheln(r.alle.slice(0, S.n))}</div>
 ${r.alle.length > S.n ? `<div class="zeile" style="padding-bottom:28px">${knopf('mehr', 'Mehr anzeigen', 'breit')}</div>` : ''}`;
@@ -141,7 +144,7 @@ const teilBild = (p) => zeichenbar(p) ? img(fb(p[0])) : `<span class="leer">${h(
 
 function merkSeite() {
   const L = M.filter((m) => m.w);
-  return `<main class="roll" id="roll"><div class="inhalt"><h1>Als Nächstes drucken</h1>${L.length ? '' : '<p>Hier landet, was du drucken willst. Öffne ein Modell und tippe auf „Will ich drucken“.</p>'}</div><div class="liste">${L.map(reihe).join('')}</div></main>`;
+  return `<main class="roll" id="roll"><div class="inhalt">${kopf('Als Nächstes drucken')}${L.length ? '' : '<p>Hier landet, was du drucken willst. Öffne ein Modell und tippe auf „Will ich drucken“.</p>'}</div><div class="liste">${L.map(reihe).join('')}</div></main>`;
 }
 // Vorschläge können in der Adresse stecken: #vorschlag=<base64url von deflate-raw von [[Ordner, Name, Bereich, Art, Begründung]]>
 let post = [];
@@ -152,7 +155,7 @@ async function postLesen() {
     const roh = Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
     const L = JSON.parse(await new Response(new Blob([roh]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text());
     post = L.filter((x) => Array.isArray(x) && x.length === 5 && x.every((t) => typeof t === 'string'));
-    Object.assign(S, { tab: 'klaeren', offen: null, teile: null, blatt: false });
+    Object.assign(S, { tab: 'klaeren', offen: null, teile: null, blatt: false, fach: '' });
     if (M.length) malen();
   } catch { sag('Der Link ist unvollständig'); }
 }
@@ -167,86 +170,108 @@ const offenePost = () => post.map(([o, n, c, g, vt]) => {
   if (m.c === '?') { if (!m.v) Object.assign(neu, { v: [c, g], vt }); } else if (m.c === c && m.g === 'Sonstiges' && g !== 'Sonstiges' && !vt.startsWith('Unsicher')) neu.g = g;
   return Object.keys(neu).length ? [m, neu] : null;
 }).filter(Boolean);
-function eingangTeil() {
-  const E = info.eingang || {}, seit = Date.now() / 1000 - 14 * 86400, A = M.filter((m) => m.a > seit).sort((a, b) => b.a - a.a).slice(0, 30);
-  if (!E.an) return '<p class="hinweis" style="margin:0">Der Eingang ist noch nicht verbunden. Neue Dateien erscheinen erst nach „Neu einlesen“, Archive werden nicht entpackt.</p>';
-  return `${knopf('dazu', 'Dateien hinzufügen', 'breit rand')}
-<div id="hoch" aria-live="polite"></div>${E.laeuft ? `<p class="hinweis" style="margin:0">Wird gerade entpackt: ${h(E.laeuft)}</p>` : ''}
-${E.fehler?.length ? `<div class="stapel"><h2>Nicht entpackt</h2>${E.fehler.map(([n, g]) => `<p class="hinweis" style="margin:0"><b>${h(n)}</b><br>${h(g)}</p>`).join('')}</div>` : ''}
-${A.length ? `<div><h2>Automatisch einsortiert</h2><small>Stimmt etwas nicht, öffne es und ändere die Einordnung. Daraus lernt PrintVault.</small><div class="liste" style="padding:0">${A.map(reihe).join('')}</div></div>` : ''}`;
+const hin = (t) => `<p class="hinweis" style="margin:0">${t}</p>`;
+const auftraege = () => info.telegram?.auftraege || [];
+const laufend = () => auftraege().filter((a) => !['fertig', 'fehler'].includes(a.zustand)).length + (info.eingang?.laeuft ? 1 : 0);
+// Was nicht von selbst weitergeht: [Text, Reiter, Fach in den Einstellungen]
+function stoerungen() {
+  const t = info.telegram || {}, k = info.ki || {}, n = info.eingang?.fehler?.length, d = auftraege().filter((a) => a.zustand === 'fehler').length, L = [];
+  if (n) L.push([`${zahl(n, 'Archiv ließ', 'Archive ließen')} sich nicht entpacken`, 'neu', '']);
+  if (d) L.push([`${zahl(d, 'Download', 'Downloads')} aus Telegram fehlgeschlagen`, 'neu', '']);
+  if (['code', 'passwort'].includes(t.schritt)) L.push([`Telegram wartet noch auf ${t.schritt === 'code' ? 'den Code' : 'dein Passwort'}`, 'einst', 'telegram']);
+  else if (t.an && t.hinweis) L.push([t.hinweis, 'einst', 'telegram']);
+  if (k.an && k.hinweis) L.push([k.hinweis, 'einst', 'ki']);
+  return L;
 }
-// Telegram: Anmeldung und laufende Downloads. Eingaben bleiben in TG.f, damit sie beim Wechsel in die Telegram-App nicht verloren gehen
-const TG = { auf: false, f: {}, warten: false };
-const tgFeld = (k, name, art) => `<label class="feld">${name}<input data-tg="${k}" value="${h(TG.f[k] || '')}" autocapitalize="off" autocorrect="off" spellcheck="false" ${art}></label>`;
-function telegramTeil() {
-  const t = info.telegram || {}; if (!t.an) return '';
-  const tat = (was, text, art = 'breit ak') => knopf('tg', TG.warten ? 'Einen Moment …' : text, art, { was });
-  const hin = t.hinweis ? `<p class="hinweis" style="margin:0">${h(t.hinweis)}</p>` : '';
-  const kasten = (x) => `<div class="tgkasten"><h2>Telegram</h2>${hin}${x}</div>`;
-  if (t.schritt === 'code') return kasten(`${tgFeld('code', 'Code', 'inputmode="numeric" autocomplete="one-time-code"')}${tat('anmelden', 'Anmelden')}${tat('abbrechen', 'Abbrechen', 'breit rand')}`);
-  if (t.schritt === 'passwort') return kasten(`${tgFeld('passwort', 'Telegram-Passwort', 'type="password" autocomplete="off"')}${tat('passwort', 'Anmelden')}${tat('abbrechen', 'Abbrechen', 'breit rand')}`);
-  if (t.schritt !== 'an') {
-    if (!TG.auf) return `${hin}${knopf('tg-auf', 'Telegram verbinden', 'breit rand')}`;
-    return kasten(`<p class="mu">Danach leitest du Beiträge in Telegram an deinen eigenen Kanal „PrintVault“ weiter, und die Dateien landen hier. Den Kanal legt PrintVault selbst an.</p>
-<ol class="mu"><li>Öffne <a href="https://my.telegram.org/apps" target="_blank" rel="noopener noreferrer">my.telegram.org</a> und melde dich mit deiner Nummer an. Der Code kommt in die Telegram-App.</li><li>Wähle „API development tools“. Bei „App title“ und „Short name“ genügt „printvault“, bei „Platform“ passt „Other“. Der Rest kann leer bleiben.</li><li>Kopiere „App api_id“ und „App api_hash“ hierher.</li></ol>
-${tgFeld('api_id', 'api_id', 'inputmode="numeric" autocomplete="off"')}${tgFeld('api_hash', 'api_hash', 'autocomplete="off"')}${tgFeld('telefon', 'Telefonnummer deines Telegram-Kontos', 'type="tel" autocomplete="tel" placeholder="+49 …"')}
-${tat('code', 'Code anfordern')}<small>Die Anmeldung gibt Zugriff auf dein ganzes Telegram-Konto. Sie bleibt auf diesem Server, und PrintVault liest nur den einen Kanal.</small>${knopf('tg-zu', 'Abbrechen', 'breit rand')}`);
-  }
+const NICHT_VERBUNDEN = 'Der Eingang ist noch nicht verbunden. Neue Dateien erscheinen erst nach „Ordner neu einlesen“ in den Einstellungen, Archive werden nicht entpackt.';
+function neuSeite() {
+  return `<main class="roll" id="roll"><div class="inhalt">${kopf('Neu')}
+${info.eingang?.an ? knopf('dazu', 'Dateien hinzufügen', 'breit ak') : hin(NICHT_VERBUNDEN)}
+<div id="hoch" aria-live="polite"></div><div id="neulauf" class="stapel">${neuLauf()}</div><div id="neulisten" class="inhalt-teil">${neuListen()}</div></div></main>`;
+}
+function neuLauf() {
+  const E = info.eingang || {}, t = info.telegram || {};
   const wort = (a) => a.grund ? (a.zustand === 'fehler' ? 'Nicht geladen: ' : a.zustand === 'geladen' ? 'Nicht entpackt: ' : 'Unterbrochen, neuer Versuch folgt: ') + a.grund
     : { wartet: 'In der Warteschlange', laedt: `${Math.floor(a.da / (a.von || 1) * 100)} % von ${gr(a.von)}`, ablegen: 'Wird abgelegt', geladen: 'Wird entpackt', fertig: 'Liegt im Eingang' }[a.zustand];
-  return kasten(`${t.offline ? '<p class="hinweis" style="margin:0">Telegram ist gerade nicht erreichbar. PrintVault versucht es weiter.</p>' : ''}
-${t.auftraege.map((a) => `<div class="auftrag"><h3>${h(a.name)}</h3><small>${h(wort(a))}</small>${a.zustand === 'laedt' ? `<progress max="1" value="${a.da / (a.von || 1)}"></progress>` : ''}${a.zustand === 'fehler' ? knopf('tg', 'Erneut versuchen', 'link', { was: 'nochmal', nr: a.nr }) : ''}</div>`).join('') || '<p class="mu">Verbunden. Leite einen Beitrag an deinen Kanal „PrintVault“ weiter, dann erscheint er hier.</p>'}
-<div class="umbruch">${t.link ? `<a class="link" href="${h(t.link)}" target="_blank" rel="noopener noreferrer">Kanal öffnen</a>` : ''}${t.hinweis ? knopf('tg', 'Kanal neu anlegen', 'link', { was: 'kanal' }) : ''}${knopf('tg-weg', TG.weg ? 'Wirklich trennen' : 'Trennen', 'link')}</div>`);
+  return `${E.laeuft ? hin(`Wird gerade entpackt: ${h(E.laeuft)}`) : ''}
+${E.fehler?.length ? `<h2>Nicht entpackt</h2>${E.fehler.map(([n, g]) => hin(`<b>${h(n)}</b><br>${h(g)}`)).join('')}` : ''}
+${t.an && t.schritt === 'an' ? `<div class="titel"><h2>Aus Telegram</h2>${t.link ? `<a class="link" href="${h(t.link)}" target="_blank" rel="noopener noreferrer">Kanal öffnen</a>` : ''}</div>
+${t.offline ? hin('Telegram ist gerade nicht erreichbar. PrintVault versucht es weiter.') : ''}
+${auftraege().map((a) => `<div class="auftrag"><h3>${h(a.name)}</h3><small>${h(wort(a))}</small>${a.zustand === 'laedt' ? `<progress max="1" value="${a.da / (a.von || 1)}"></progress>` : ''}${a.zustand === 'fehler' ? `<div class="umbruch">${knopf('tg', 'Erneut versuchen', 'link', { was: 'nochmal', nr: a.nr })}${knopf('tg', 'Verwerfen', 'link', { was: 'weg', nr: a.nr })}</div>` : ''}</div>`).join('') || '<p class="mu">Leite einen Beitrag an deinen Kanal „PrintVault“ weiter, dann erscheint er hier.</p>'}` : ''}`;
 }
-function telegramMalen() {
-  const e = $('#telegram'); if (e && !e.contains(document.activeElement?.matches('input') ? document.activeElement : null)) e.innerHTML = telegramTeil();
+function neuListen() {
+  const seit = Date.now() / 1000 - 14 * 86400, A = M.filter((m) => m.a > seit).sort((a, b) => b.a - a.a).slice(0, 8);
+  const Z = M.filter((m) => m.ki).sort((a, b) => b.ki - a.ki).slice(0, 8);
+  return `${A.length ? `<div><h2>Automatisch einsortiert</h2><small>Stimmt etwas nicht, öffne es und ändere die Einordnung. Daraus lernt PrintVault.</small><div class="liste" style="padding:0">${A.map(reihe).join('')}</div></div>` : ''}
+${Z.length ? `<div><h2>Zuletzt benannt</h2><div class="liste" style="padding:0">${Z.map((m) => `<button class="reihe" data-a="auf" data-i="${m.i}">${bild(m)}</span><div><h3>${h(m.n)}</h3><small>${h(original(m))}</small></div></button>`).join('')}</div></div>` : ''}
+${M.length ? knopf('neueste', 'Alle Modelle, neueste zuerst', 'breit') : ''}`;
 }
+// Nur anfassen, was sich geändert hat, sonst flackern die Bilder
+const stand = new WeakMap();
+function auffrischen(id, text) {
+  const e = $(id), a = document.activeElement; if (!e || stand.get(e) === text || (a?.matches('input,select') && e.contains(a))) return;
+  stand.set(e, text); e.innerHTML = text; bilder(e);
+}
+const TEILE = { '#neulauf': () => neuLauf(), '#neulisten': () => neuListen(), '#telegram': () => telegramTeil(), '#ki': () => kiTeil(), '#ordner': () => ordnerTeil(), '#faecher': () => faecher() };
+function neuMalen() { auffrischen('#neulauf', neuLauf()); auffrischen('#neulisten', neuListen()); }
+// Telegram: Anmeldung und laufende Downloads. Eingaben bleiben in TG.f, damit sie beim Wechsel in die Telegram-App nicht verloren gehen
+const TG = { f: {}, warten: false };
+const tgFeld = (k, name, art) => `<label class="feld">${name}<input data-tg="${k}" value="${h(TG.f[k] || '')}" autocapitalize="off" autocorrect="off" spellcheck="false" ${art}></label>`;
+function telegramTeil() {
+  const t = info.telegram || {}; if (!t.an) return hin('Dafür muss zuerst der Eingang verbunden sein.');
+  const tat = (was, text, art = 'breit ak') => knopf('tg', TG.warten ? 'Einen Moment …' : text, art, { was });
+  const mit = (x) => (t.hinweis ? hin(h(t.hinweis)) : '') + x;
+  if (t.schritt === 'code') return mit(`${tgFeld('code', 'Code', 'inputmode="numeric" autocomplete="one-time-code"')}${tat('anmelden', 'Anmelden')}${tat('abbrechen', 'Abbrechen', 'breit rand')}`);
+  if (t.schritt === 'passwort') return mit(`${tgFeld('passwort', 'Telegram-Passwort', 'type="password" autocomplete="off"')}${tat('passwort', 'Anmelden')}${tat('abbrechen', 'Abbrechen', 'breit rand')}`);
+  if (t.schritt !== 'an') {
+    return mit(`<p class="mu">Danach leitest du Beiträge in Telegram an deinen eigenen Kanal „PrintVault“ weiter, und die Dateien landen im Eingang. Den Kanal legt PrintVault selbst an.</p>
+<ol class="mu"><li>Öffne <a href="https://my.telegram.org/apps" target="_blank" rel="noopener noreferrer">my.telegram.org</a> und melde dich mit deiner Nummer an. Der Code kommt in die Telegram-App.</li><li>Wähle „API development tools“. Bei „App title“ und „Short name“ genügt „printvault“, bei „Platform“ passt „Other“. Der Rest kann leer bleiben.</li><li>Kopiere „App api_id“ und „App api_hash“ hierher.</li></ol>
+${tgFeld('api_id', 'api_id', 'inputmode="numeric" autocomplete="off"')}${tgFeld('api_hash', 'api_hash', 'autocomplete="off"')}${tgFeld('telefon', 'Telefonnummer deines Telegram-Kontos', 'type="tel" autocomplete="tel" placeholder="+49 …"')}
+${tat('code', 'Code anfordern')}<small>Die Anmeldung gibt Zugriff auf dein ganzes Telegram-Konto. Sie bleibt auf diesem Server, und PrintVault liest nur den einen Kanal.</small>`);
+  }
+  return mit(`<p class="mu">${t.offline ? 'Telegram ist gerade nicht erreichbar. PrintVault versucht es weiter.' : 'Verbunden. Was du an deinen Kanal „PrintVault“ weiterleitest, lädt PrintVault herunter. Den Fortschritt siehst du unter „Neu“.'}</p>
+${t.link ? `<a class="breit" href="${h(t.link)}" target="_blank" rel="noopener noreferrer">Kanal öffnen</a>` : ''}${t.hinweis ? tat('kanal', 'Kanal neu anlegen') : ''}${knopf('tg-weg', TG.weg ? 'Wirklich trennen' : 'Telegram trennen', 'breit rand')}`);
+}
+function telegramMalen() { auffrischen('#telegram', telegramTeil()); neuMalen(); }
 async function telegramTun(was, d = {}) {
   if (TG.warten) return;
   document.activeElement?.blur?.(); TG.warten = true; telegramMalen();
   try {
     info.telegram = await api(`api/telegram/${was}`, d);
     delete TG.f.code; delete TG.f.passwort;
-    if (info.telegram.schritt === 'an') Object.assign(TG, { auf: false, f: {} });
+    if (info.telegram.schritt === 'an') TG.f = {};
   } finally { TG.warten = false; TG.weg = false; telegramMalen(); }
   clearTimeout(takt.u); takt.u = setTimeout(takt, 3000);
 }
 // Namen und Stichwörter von Claude. Der Schlüssel wird nur hingeschickt und nie wieder angezeigt
-const KI = { auf: false, key: '', warten: false };
+const KI = { key: '', warten: false };
 const geld = (d) => d < .01 ? 'unter 1 Cent' : d.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' $';
 function kiTeil() {
-  const k = info.ki || {}, hin = k.hinweis ? `<p class="hinweis" style="margin:0">${h(k.hinweis)}</p>` : '';
+  const k = info.ki || {}, mit = (x) => (k.hinweis ? hin(h(k.hinweis)) : '') + x;
   const tat = (was, text, art = 'breit ak', d = {}) => knopf('ki', KI.warten ? 'Einen Moment …' : text, art, { was, ...d });
-  const kasten = (x) => `<div class="tgkasten"><h2>Namen und Stichwörter</h2>${hin}${x}</div>`;
   if (!k.an) {
-    if (!KI.auf) return knopf('ki-auf', 'Automatisch benennen lassen', 'breit rand');
-    return kasten(`<p class="mu">Claude schaut sich Vorschaubilder und Dateinamen an und vergibt Namen und Stichwörter. Der Originalname bleibt daneben stehen.</p>
+    return mit(`<p class="mu">Claude schaut sich Vorschaubilder und Dateinamen an und vergibt Namen und Stichwörter. Der Originalname bleibt daneben stehen.</p>
 <ol class="mu"><li>Öffne <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">platform.claude.com</a> und lade dort unter „Billing“ Guthaben auf. Es ist von deinem Claude-Abo getrennt.</li><li>Lege unter „API keys“ einen Schlüssel an und kopiere ihn hierher.</li></ol>
 <label class="feld">API-Schlüssel<input id="kikey" type="password" value="${h(KI.key)}" placeholder="sk-ant-…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
-${tat('schluessel', 'Schlüssel prüfen und speichern')}<small>Der Schlüssel bleibt auf diesem Server. An Anthropic gehen nur kleine Vorschaubilder sowie Ordner- und Dateinamen, keine 3D-Dateien und keine eigenen Fotos. Dort können sie bis zu 30 Tage gespeichert bleiben. „Eigene Figuren“ werden ganz ausgelassen.</small>${knopf('ki-zu', 'Abbrechen', 'breit rand')}`);
+${tat('schluessel', 'Schlüssel prüfen und speichern')}<small>Der Schlüssel bleibt auf diesem Server. An Anthropic gehen nur kleine Vorschaubilder sowie Ordner- und Dateinamen, keine 3D-Dateien und keine eigenen Fotos. Dort können sie bis zu 30 Tage gespeichert bleiben. „Eigene Figuren“ werden ganz ausgelassen.</small>`);
   }
   const preis = k.schaetzung.find(([m]) => m === k.modell)[1], laeuft = k.alle && k.offen > k.pech || k.probe || k.reihe.length;
-  const Z = M.filter((m) => m.ki).sort((a, b) => b.ki - a.ki).slice(0, 10);
-  return kasten(`${laeuft && !k.hinweis ? `<p class="mu">${k.alle ? `Läuft, noch ${zahl(k.offen, 'Modell', 'Modelle')}.` : k.probe ? `Probelauf, noch ${k.probe}.` : 'Läuft.'}</p>` : ''}
+  return mit(`${laeuft && !k.hinweis ? `<p class="mu">${k.alle ? `Läuft, noch ${zahl(k.offen, 'Modell', 'Modelle')}.` : k.probe ? `Probelauf, noch ${k.probe}.` : 'Läuft.'}</p>` : ''}
 ${!laeuft && k.offen ? `<p class="mu">${zahl(k.offen, 'Modell hat', 'Modelle haben')} noch keinen Namen von Claude.${k.pech ? ` Bei ${k.pech} hat es nicht geklappt.` : ''}</p>` : ''}
 ${laeuft ? tat('stopp', 'Anhalten', 'breit rand') : k.offen ? `${k.offen > 10 ? tat('probe', 'Mit 10 Modellen ausprobieren', k.anzahl ? 'breit rand' : 'breit ak') : ''}${tat('alle', `Alle ${k.offen} benennen (geschätzt ${geld(preis)})`, k.anzahl || k.offen <= 10 ? 'breit ak' : 'breit rand')}` : '<p class="mu">Alle Modelle sind benannt.</p>'}
 ${knopf('ki', '<i></i>Neue Modelle automatisch benennen', 'haken', { was: 'auto' }, k.auto)}
 <label class="feld">Genauigkeit<select id="kimodell">${[['claude-opus-5-6', 'Genau (Claude Opus 5.6)'], ['claude-sonnet-5-6', 'Mittel (Claude Sonnet 5.6)'], ['claude-haiku-5-5', 'Günstig (Claude Haiku 5.5)']].map(([m, t]) => `<option value="${m}"${m === k.modell ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
-${Z.length ? `<div><h2>Zuletzt benannt</h2>${Z.map((m) => `<button class="reihe" data-a="auf" data-i="${m.i}">${bild(m)}</span><div><h3>${h(m.n)}</h3><small>${h(original(m))}</small></div></button>`).join('')}</div>` : ''}
 <small>${k.anzahl ? `Bisher ${zahl(k.anzahl, 'Anfrage', 'Anfragen')}, zusammen etwa ${geld(k.kosten)}.` : 'Noch keine Kosten.'}</small>
-<div class="umbruch">${knopf('ki-weg', KI.weg ? 'Schlüssel wirklich löschen' : 'Schlüssel löschen', 'link')}</div>`);
+${knopf('ki-weg', KI.weg ? 'Schlüssel wirklich löschen' : 'Schlüssel löschen', 'breit rand')}`);
 }
 const original = (m) => m.o.split('/').pop();
-function kiMalen() {
-  const e = $('#ki'), a = document.activeElement; if (!e || (a?.matches('input,select') && e.contains(a))) return;
-  e.innerHTML = kiTeil(); bilder(e);
-}
+function kiMalen() { auffrischen('#ki', kiTeil()); neuMalen(); }
 async function kiTun(was, d = {}) {
   if (KI.warten) return;
   document.activeElement?.blur?.(); KI.warten = true; kiMalen();
   try {
     info.ki = await api(`api/ki/${was}`, d);
-    if (was === 'schluessel') Object.assign(KI, { auf: false, key: '' });
+    if (was === 'schluessel') KI.key = '';
   } finally { KI.warten = false; KI.weg = false; kiMalen(); }
   clearTimeout(takt.u); takt.u = setTimeout(takt, 3000);
 }
@@ -289,19 +314,41 @@ ${orte > L.length ? `<small>und ${zahl(orte - L.length, 'weiteres Modell', 'weit
 ${alle ? '' : `<details><summary>${zahl(von - da, 'Datei ist', 'Dateien sind')} neu</summary><small>${neu.map(h).join('<br>')}${von - da > neu.length ? '<br>…' : ''}</small></details>`}
 ${m.e && info.eingang?.an ? knopf('doppelt', alle ? 'Ist doppelt, zur Seite legen' : 'Trotzdem zur Seite legen', 'breit rand', { i: m.i }) : ''}</div>`;
 }
-function klaerenSeite() {
-  const L = M.filter((m) => m.c === '?'), sicher = L.filter(istSicher), post = offenePost();
-  return `<main class="roll" id="roll"><div class="inhalt"><h1>Zu klären</h1><p>${L.length ? 'Neue und unklare Sachen. Tippe an, wohin sie gehören. Die Dateien selbst bleiben, wo sie sind.' : 'Alles einsortiert.'}</p>
-${post.length ? `<article class="karte"><div class="in"><div class="kopfz"><h2>${zahl(post.length, 'Vorschlag', 'Vorschläge')} im Link</h2><small>Trägt bessere Namen und die passende Einordnung ein. Was noch unsortiert ist, bestätigst du danach selbst.</small></div>${knopf('post', 'Vorschläge eintragen', 'breit ak')}</div></article>` : ''}
-${sicher.length > 1 ? knopf('alle-v', `Alle ${sicher.length} Vorschläge übernehmen`, 'breit ak') : ''}
-${eingangTeil()}
-<div id="telegram">${telegramTeil()}</div>
-<div id="ki">${kiTeil()}</div>
-<div class="karten">${L.map((m) => `<article class="karte"><button data-a="auf" data-i="${m.i}" aria-label="${h(m.n)} ansehen">${bild(m)}</span></button><div class="in"><div class="kopfz"><h2>${h(m.n)}</h2><small>${h(m.vt || zahl(m.f, 'Datei', 'Dateien'))}</small></div>
+function karte(m) {
+  return `<article class="karte"><button class="vorn" data-a="auf" data-i="${m.i}">${bild(m)}</span><div><h3>${h(m.n)}</h3><small>${h(m.vt || zahl(m.f, 'Datei', 'Dateien'))}</small></div></button><div class="in">
 ${m.dp ? vergleich(m) : ''}
 ${m.v ? knopf('ort', 'Stimmt: ' + h(m.v.filter((x) => x !== 'Sonstiges').join(' › ')), 'breit hell', { i: m.i, c: m.v[0], g: m.v[1] || 'Sonstiges' }) : ''}
-<div class="zwei">${REIHE.filter((c) => c !== m.v?.[0]).map((c) => knopf('ort', c, 'wahl', { i: m.i, c, g: 'Sonstiges' })).join('')}</div></div></article>`).join('')}</div></div></main>`;
+<div class="zwei">${REIHE.filter((c) => c !== m.v?.[0]).map((c) => knopf('ort', c, 'wahl', { i: m.i, c, g: 'Sonstiges' })).join('')}</div></div></article>`;
 }
+function klaerenSeite() {
+  const L = M.filter((m) => m.c === '?'), sicher = L.filter(istSicher), post = offenePost(), X = stoerungen();
+  const G = [['Vermutlich doppelt', L.filter((m) => m.dp)], ['Mit Vorschlag', L.filter((m) => !m.dp && m.v)], ['Ohne Vorschlag', L.filter((m) => !m.dp && !m.v)]].filter(([, l]) => l.length);
+  return `<main class="roll" id="roll"><div class="inhalt">${kopf('Zu klären')}<p>${L.length ? 'Tippe an, wohin die Modelle gehören. Die Dateien selbst bleiben, wo sie sind.' : X.length || post.length ? 'Alle Modelle sind einsortiert.' : 'Alles erledigt.'}</p>
+${X.map(([t, tab, fach]) => knopf('hin', `<span>${h(t)}</span>${svg('weiter')}`, 'zeiger', { t: tab, f: fach })).join('')}
+${post.length ? `<article class="karte"><div class="in"><div class="kopfz"><h2>${zahl(post.length, 'Vorschlag', 'Vorschläge')} im Link</h2><small>Trägt bessere Namen und die passende Einordnung ein. Was noch unsortiert ist, bestätigst du danach selbst.</small></div>${knopf('post', 'Vorschläge eintragen', 'breit ak')}</div></article>` : ''}
+${G.map(([t, l]) => `<h2>${t} <span>${l.length}</span></h2>${t === 'Mit Vorschlag' && sicher.length > 1 ? knopf('alle-v', `Alle ${sicher.length} ${sicher.length < l.length ? 'sicheren ' : ''}Vorschläge übernehmen`, 'breit ak') : ''}<div class="karten">${l.map(karte).join('')}</div>`).join('')}</div></main>`;
+}
+
+// ---------- Einstellungen
+const FAECHER = {
+  telegram: ['Telegram', () => { const t = info.telegram || {}; return !t.an ? 'Braucht den Eingang' : t.hinweis && t.schritt !== 'passwort' && t.schritt !== 'code' ? 'Braucht deine Hilfe' : { an: 'Verbunden', code: 'Wartet auf den Code', passwort: 'Wartet auf dein Passwort' }[t.schritt] || 'Nicht verbunden'; }, () => `<div id="telegram" class="stapel weit">${telegramTeil()}</div>`],
+  ki: ['Namen und Stichwörter', () => { const k = info.ki || {}; return !k.an ? 'Aus' : k.hinweis ? 'Braucht deine Hilfe' : k.auto ? 'Neue Modelle werden automatisch benannt' : 'Nur auf Wunsch'; }, () => `<div id="ki" class="stapel weit">${kiTeil()}</div>`],
+  ordner: ['Ordner und Eingang', () => info.eingang?.an ? 'Eingang verbunden' : 'Eingang nicht verbunden', () => `<div id="ordner" class="stapel weit">${ordnerTeil()}</div>`],
+};
+function ordnerTeil() {
+  const Z = info.gesperrt || [];
+  return `${info.eingang?.an ? '<p class="mu">Der Eingang ist verbunden. Neue Dateien werden von selbst eingelesen, Archive entpackt.</p>' : hin(NICHT_VERBUNDEN)}
+<p class="mu">${zahl(M.length, 'Modell', 'Modelle')} aus ${zahl(info.dateien || 0, 'Datei', 'Dateien')}. ${h(laufText())}</p>
+${knopf('neu', 'Ordner neu einlesen', 'breit rand')}
+${Z.length ? `<h2>Nicht lesbar</h2>${Z.map((p) => `<div class="pfad">${h(p)}</div>`).join('')}` : ''}`;
+}
+function einstSeite() {
+  const f = FAECHER[S.fach];
+  if (f) return `<main class="roll" id="roll"><div class="inhalt schmal"><div class="titel links">${knopf('fach-zu', svg('rueck'), 'rund')}<h1>${f[0]}</h1></div>${f[2]()}</div></main>`;
+  return `<main class="roll" id="roll"><div class="inhalt schmal"><h1>Einstellungen</h1><div id="faecher">${faecher()}</div></div></main>`;
+}
+const faecher = () => Object.entries(FAECHER).map(([k, [n, wie]]) => knopf('hin', `<div><h3>${n}</h3><small>${h(wie())}</small></div>${svg('weiter')}`, 'fach', { t: 'einst', f: k })).join('');
+function einstMalen() { auffrischen('#ordner', ordnerTeil()); auffrischen('#faecher', faecher()); }
 
 function detail() {
   const m = mm(S.offen); if (!m) return '';
@@ -361,16 +408,19 @@ function teileFuss() {
 // ---------- Aufbau
 function malen() {
   const roll = $('#roll')?.scrollTop;
-  $('#app').innerHTML = `${seite()}<div class="haupt">${S.tab === 'modelle' ? modelleSeite() : S.tab === 'merk' ? merkSeite() : klaerenSeite()}
+  $('#app').innerHTML = `${seite()}<div class="haupt">${S.tab === 'modelle' ? modelleSeite() : S.tab === 'merk' ? merkSeite() : S.tab === 'neu' ? neuSeite() : S.tab === 'einst' ? einstSeite() : klaerenSeite()}
 <nav class="unten" aria-label="Bereiche">${TABS().map((t) => knopf('tab', `${svg(t[3])}<span>${t[1]}${t[0] !== 'modelle' && t[2] ? ' ' + t[2] : ''}</span>`, '', { t: t[0] }, S.tab === t[0])).join('')}</nav></div><div id="ueber"></div>`;
-  [['.eck[data-a=ansicht]', S.liste ? 'Als Kacheln zeigen' : 'Als Liste zeigen'], ['.eck[data-a=blatt]', 'Filter öffnen']].forEach(([s, t]) => $(s)?.setAttribute('aria-label', t));
+  [['.eck[data-a=einst]', 'Einstellungen'], ['.eck[data-a=blatt]', 'Filter öffnen']].forEach(([s, t]) => $(s)?.setAttribute('aria-label', t));
+  document.querySelectorAll('.rund').forEach((b) => b.setAttribute('aria-label', 'Zurück'));
+  Object.entries(TEILE).forEach(([id, f]) => { const e = $(id); if (e) stand.set(e, f()); });
   if (S.tab === 'modelle') ergebnis(); else bilder($('#roll'));
-  if (roll && malen.tab === S.tab) $('#roll').scrollTop = roll;
-  malen.tab = S.tab; ueber(); lauf();
+  const wo = S.tab + S.fach;
+  if (roll && malen.wo === wo) $('#roll').scrollTop = roll;
+  malen.wo = wo; malen.x = JSON.stringify(stoerungen()); ueber(); lauf();
 }
 function ueber() {
   const alt = $('.detail')?.scrollTop, warOffen = ueber.offen === S.offen, altT = $('#troll')?.scrollTop, warTeile = ueber.teile === S.teile;
-  $('#ueber').innerHTML = detail() + teileSeite() + (S.blatt ? `<div class="blatt"><button class="zu" data-a="blatt-zu" aria-label="Filter schließen"></button><div class="in">${FILTER.map(([n, l]) => `<div class="stapel"><small>${n}</small><div class="umbruch">${l.map(([k, b]) => knopf('filter', b, 'chip', { k }, S.f[k])).join('')}</div></div>`).join('')}${knopf('blatt-zu', zahl(treffer().alle.length, 'Modell', 'Modelle') + ' zeigen', 'breit ak')}${knopf('neu', 'Ordner neu einlesen', 'breit rand')}</div></div>` : '');
+  $('#ueber').innerHTML = detail() + teileSeite() + (S.blatt ? `<div class="blatt"><button class="zu" data-a="blatt-zu" aria-label="Filter schließen"></button><div class="in">${FILTER.map(([n, l]) => `<div class="stapel"><small>${n}</small><div class="umbruch">${l.map(([k, b]) => knopf('filter', b, 'chip', { k }, S.f[k])).join('')}</div></div>`).join('')}${knopf('blatt-zu', zahl(treffer().alle.length, 'Modell', 'Modelle') + ' zeigen', 'breit ak')}</div></div>` : '');
   document.querySelectorAll('.rund').forEach((b) => b.setAttribute('aria-label', 'Zurück'));
   if (alt && warOffen && $('.detail')) $('.detail').scrollTop = alt;
   ueber.offen = S.offen; ueber.teile = S.teile; bilder($('#ueber')); teileListe();
@@ -395,13 +445,16 @@ async function einsortieren(L, text) {
   malen(); sag(text, () => versuch(async () => { for (const [i, z] of vor) await setze(i, z); malen(); }));
 }
 function holen(url) { const a = Object.assign(document.createElement('a'), { href: url, download: '' }); document.body.append(a); a.click(); a.remove(); }
-const zurueckTiefe = () => (S.teile ? 1 : 0) + (S.offen ? 1 : 0) + (S.blatt ? 1 : 0);
+const zurueckTiefe = () => (S.teile ? 1 : 0) + (S.offen ? 1 : 0) + (S.blatt ? 1 : 0) + (S.fach ? 1 : 0);
 // Die Zurück-Taste schließt erst Teileauswahl und Modell
 function tiefer() { history.pushState({ t: zurueckTiefe() }, ''); }
-addEventListener('popstate', () => { if (S.blatt) S.blatt = false; else if (S.teile) S.teile = null; else if (S.offen) { S.offen = null; } else return; ueber(); });
+addEventListener('popstate', () => { if (S.blatt) S.blatt = false; else if (S.teile) S.teile = null; else if (S.offen) S.offen = null; else if (S.fach) { S.fach = ''; return malen(); } else return; ueber(); });
 
 const TUN = {
-  tab: (d) => { Object.assign(S, { tab: d.t, offen: null, teile: null, blatt: false }); malen(); },
+  tab: (d) => { Object.assign(S, { tab: d.t, offen: null, teile: null, blatt: false, fach: '' }); malen(); },
+  einst: () => TUN.tab({ t: 'einst' }),
+  hin: (d) => { TUN.tab({ t: d.t }); if (d.f) { S.fach = d.f; tiefer(); malen(); } }, 'fach-zu': () => history.back(),
+  neueste: () => { Object.assign(S, { sort: 'neu', q: '', cat: '', grp: '', f: {}, n: 48 }); try { localStorage.pvSort = 'neu'; } catch { /* egal */ } TUN.tab({ t: 'modelle' }); $('#roll').scrollTop = 0; },
   filter: (d) => { S.f = { ...S.f, [d.k]: !S.f[d.k] }; S.n = 48; malen(); },
   ansicht: () => { S.liste = !S.liste; try { localStorage.pvListe = S.liste ? '1' : '0'; } catch { /* egal */ } malen(); },
   blatt: () => { S.blatt = true; tiefer(); ueber(); }, 'blatt-zu': () => history.back(),
@@ -416,7 +469,7 @@ const TUN = {
   w: () => versuch(async () => { const m = mm(S.offen); await setze(m.i, { w: m.w ? 0 : Date.now() }); malen(); }),
   k: () => versuch(async () => { const m = mm(S.offen); await setze(m.i, m.k ? { k: 0 } : { k: Date.now(), w: 0 }); malen(); }),
   d: (d) => versuch(async () => { await setze(S.offen, { d: d.d }); malen(); }),
-  stich: (d) => { Object.assign(S, { q: d.t, cat: '', grp: '', f: {}, tab: 'modelle', offen: null, teile: null, n: 48 }); malen(); },
+  stich: (d) => { Object.assign(S, { q: d.t, cat: '', grp: '', f: {}, tab: 'modelle', offen: null, teile: null, fach: '', n: 48 }); malen(); },
   ort: (d) => versuch(() => einsortieren([[+d.i, d.c, d.g]], `Einsortiert unter ${d.c}`)),
   'alle-v': () => versuch(() => { const L = M.filter(istSicher).map((m) => [m.i, m.v[0], m.v[1] || 'Sonstiges']); return einsortieren(L, `${L.length} Einträge einsortiert`); }),
   dazu: () => { if (hoch) return sag('Es wird noch übertragen'); wahl = Object.assign(document.createElement('input'), { type: 'file', multiple: true }); wahl.onchange = () => hochladen([...wahl.files]); wahl.click(); },
@@ -438,10 +491,8 @@ const TUN = {
   sup: (d) => { S.sup = d.s === '1'; const o = $('#troll').scrollTop; teileListe(); $('#troll').scrollTop = o; },
   't-laden': () => versuch(async () => holen((await api('api/paket', { modell: S.teile, dateien: T[S.teile].filter((p) => S.wahl.has(p[0])).map((p) => datei(p)[0]) })).url)),
   alles: () => versuch(async () => holen((await api('api/paket', { modell: S.offen })).url)),
-  'tg-auf': () => { TG.auf = true; telegramMalen(); }, 'tg-zu': () => { Object.assign(TG, { auf: false, f: {} }); telegramMalen(); },
   'tg-weg': () => { if (TG.weg) return versuch(() => telegramTun('trennen')); TG.weg = true; telegramMalen(); setTimeout(() => { TG.weg = false; telegramMalen(); }, 5000); },
   tg: (d) => versuch(() => telegramTun(d.was, d.nr ? { nr: +d.nr } : { ...TG.f })),
-  'ki-auf': () => { KI.auf = true; kiMalen(); }, 'ki-zu': () => { Object.assign(KI, { auf: false, key: '' }); kiMalen(); },
   'ki-weg': () => { if (KI.weg) return versuch(() => kiTun('trennen')); KI.weg = true; kiMalen(); setTimeout(() => { KI.weg = false; kiMalen(); }, 5000); },
   ki: (d) => versuch(() => d.was === 'auto' ? kiTun('einstellen', { auto: !info.ki.auto }) : kiTun(d.was, d.was === 'schluessel' ? { schluessel: KI.key } : {})),
   'ki-eins': () => versuch(async () => { await kiTun('modell', { modell: S.offen }); ueber(); }),
@@ -472,11 +523,12 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && in
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && zurueckTiefe()) history.back(); });
 let warBreit = breit(); addEventListener('resize', () => { if (breit() !== warBreit) { warBreit = breit(); malen(); } });
 
-function lauf() {
-  const e = $('#lauf'); if (!e || !info.cover) return;
+function laufText() {
+  if (!info.cover) return '';
   const [a, b] = info.cover, [c, d] = info.teile;
-  e.textContent = info.liest ? 'Ordner werden eingelesen …' : a < b ? `Vorschaubilder: ${a} von ${b}` : c < d ? `Bilder der Teile: ${c.toLocaleString('de-DE')} von ${d.toLocaleString('de-DE')}` : info.zuletzt ? 'Eingelesen: ' + new Date(info.zuletzt * 1000).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : '';
+  return info.liest ? 'Ordner werden eingelesen …' : a < b ? `Vorschaubilder: ${a} von ${b}` : c < d ? `Bilder der Teile: ${c.toLocaleString('de-DE')} von ${d.toLocaleString('de-DE')}` : info.zuletzt ? 'Eingelesen: ' + new Date(info.zuletzt * 1000).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : '';
 }
+function lauf() { const e = $('#lauf'); if (e) e.textContent = laufText(); }
 async function nachladen() {
   const [b, t] = await Promise.all([api('api/bibliothek'), api('api/teile')]);
   M = b.m; T = t; vorbereiten();
@@ -484,8 +536,10 @@ async function nachladen() {
 async function takt() {
   try {
     const n = await api('api/status'), masse = info.teile && n.teile[0] !== info.teile[0];
-    const eAlt = JSON.stringify(info.eingang), kAlt = info.ki; info = n;
-    if (geladen === n.zuletzt + '' && !hoch && S.tab === 'klaeren' && !zurueckTiefe() && eAlt !== JSON.stringify(n.eingang) && !document.activeElement?.matches('input,select')) malen(); else { telegramMalen(); kiMalen(); }
+    const kAlt = info.ki; info = n;
+    // Neue Störungen ändern die Zahl am Reiter. Neu malen nur, wenn gerade niemand etwas offen hat oder tippt
+    if (geladen === n.zuletzt + '' && !hoch && !zurueckTiefe() && malen.x !== JSON.stringify(stoerungen()) && !document.activeElement?.matches('input,select')) malen();
+    else { telegramMalen(); kiMalen(); einstMalen(); }
     const k = n.zuletzt + '';
     if (k !== geladen) {
       await nachladen(); geladen = k;
