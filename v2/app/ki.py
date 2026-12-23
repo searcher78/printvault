@@ -21,6 +21,7 @@ from collections import Counter
 log = logging.getLogger("printvault")
 MODELLE = {  # Dollar je Million Token (Eingabe, Ausgabe), dazu die geschätzten Kosten je Modell in Dollar
     "claude-opus-5-6": (4.0, 20.0, .018),
+    "claude-sonnet-5-6": (2.0, 10.0, .009),
     "claude-haiku-5-5": (.10, .50, .0005),
 }
 PROBE = 10

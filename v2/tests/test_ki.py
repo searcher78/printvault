@@ -140,6 +140,15 @@ def test_falscher_schluessel_und_trennen(pv):
     assert not pv.post("/api/ki/trennen", json={}).json()["an"] and not (pv.daten / "ki").exists()
 
 
+def test_modellwahl(pv):
+    pv.post("/api/ki/schluessel", json={"schluessel": KEY})
+    assert pv.post("/api/ki/einstellen", json={"modell": "claude-sonnet-5-6"}).json()["modell"] == "claude-sonnet-5-6"
+    assert pv.post("/api/ki/einstellen", json={"modell": "gibt-es-nicht"}).json()["modell"] == "claude-sonnet-5-6"
+    pv.post("/api/ki/modell", json={"modell": pv.modell("Eigener")["i"]})
+    warte(lambda: pv.ki()["anzahl"])
+    assert pv.api.anfragen[0]["model"] == "claude-sonnet-5-6" and pv.ki()["kosten"] == pytest.approx((1000 * 2 + 100 * 10) / 1e6)
+
+
 def test_viele_dateien_gekuerzt():
     import ki
     m = {"path": "00_Eingang/Paket/Set", "c": "?", "g": "", "by": ""}
