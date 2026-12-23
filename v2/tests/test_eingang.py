@@ -2,6 +2,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import zipfile
 
@@ -194,9 +195,10 @@ def test_gleicher_inhalt(tmp_path, monkeypatch):
     dp = lambda: {m["path"].split("/")[1]: wer(m["doppelt"]) for m in lager.modelle.values() if m["path"].startswith("00_Eingang/")}
     assert dp() == {"Umbenannt": ("Boss", 2, 2, []), "Nur Name": None, "Grosse Kopie": ("Riese", 1, 1, []), "Riese neu": None}
     # Beim zweiten Mal wird nichts erneut gelesen, nur Geändertes
-    gelesen = []
+    # (nur der eigene Thread zählt: Hintergrundarbeit aus dem Test davor kann noch auslaufen)
+    gelesen, ich = [], threading.get_ident()
     echt = main.pruefsumme
-    monkeypatch.setattr(main, "pruefsumme", lambda p, g: gelesen.append(p) or echt(p, g))
+    monkeypatch.setattr(main, "pruefsumme", lambda p, g: (threading.get_ident() == ich and gelesen.append(p)) or echt(p, g))
     lager.einlesen()
     assert not gelesen
     (f / "00_Eingang/Nur Name/kopf.stl").write_bytes(b"a" * 500)
