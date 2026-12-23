@@ -73,6 +73,7 @@ a.breit{display:grid;place-items:center;text-decoration:none;color:inherit}
 .karten{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 .karte{min-width:0;border-radius:10px;overflow:hidden;background:var(--fl);display:flex;flex-direction:column}
 .karte .b{border-radius:0}.karte .in{flex:1;padding:14px;display:flex;flex-direction:column;gap:12px}
+.vergleich{display:flex;flex-direction:column;gap:8px}.vergleich .reihe{text-align:left;width:100%}.vergleich small{overflow-wrap:anywhere}.vergleich summary{min-height:44px;display:flex;align-items:center;cursor:pointer;text-decoration:underline}
 .karte .kopfz{flex:1;display:flex;flex-direction:column;gap:4px}
 .drei,.zwei{display:grid;gap:6px;grid-template-columns:repeat(2,minmax(0,1fr))}
 .wahl{min-height:44px;padding:0 4px;border-radius:8px;background:var(--fl3);font-weight:500;text-align:center}

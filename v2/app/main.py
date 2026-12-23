@@ -175,7 +175,7 @@ class Lager:
             namen.setdefault(i, []).append(self.dateien[f][0][len(self.modelle[i]["path"]):].lstrip("/") or os.path.basename(self.dateien[f][0]))
         neu = [m for m in self.modelle.values() if m["path"].startswith("00_Eingang/") and not self.stand.get(m["i"], {}).get("c")]
         for m in self.modelle.values():
-            m["vor"], m["doppelt"] = None, ""
+            m["vor"], m["doppelt"] = None, None
         if not neu:
             return
         name = lambda f: os.path.basename(self.dateien[f][0]).lower()
@@ -197,16 +197,24 @@ class Lager:
         lerner = lernen.Lerner(bsp)
         for m in neu:
             fs = [v[0] for p in m["parts"] for v in p["v"]]
-            z = {}
+            z, fehlt = {}, []
             for f in fs:
-                for i, nn in wo[kenn(f)].items():
-                    if i != m["i"] and (i not in frisch or i < m["i"]):
-                        a, b = z.get(i, (0, 0))
-                        z[i] = (a + 1, b + (name(f) in nn))  # bei Gleichstand entscheidet der Name
-            if z:
-                i = max(z, key=z.get)
-                if z[i][0] >= .8 * len(fs):
-                    m["doppelt"] = self.stand.get(i, {}).get("n") or self.modelle[i]["n"]
+                da = {i: nn for i, nn in wo[kenn(f)].items() if i != m["i"] and (i not in frisch or i < m["i"])}
+                if not da:
+                    fehlt.append(os.path.basename(self.dateien[f][0]))
+                for i, nn in da.items():
+                    gleich, benannt = z.setdefault(i, (set(), set()))
+                    gleich.add(f)
+                    if name(f) in nn:
+                        benannt.add(f)
+            if fs and len(fs) - len(fehlt) >= .5 * len(fs):
+                # Nur Modelle nennen, die etwas beitragen. Bei Gleichstand zuerst Einsortiertes, dann gleiche Namen.
+                wer, belegt = [], set()
+                for i in sorted(z, key=lambda i: (len(z[i][0]), i not in frisch, len(z[i][1])), reverse=True):
+                    if not z[i][0] <= belegt:
+                        wer.append(i)
+                        belegt |= z[i][0]
+                m["doppelt"] = {"von": len(fs), "da": len(fs) - len(fehlt), "neu": sorted(fehlt)[:50], "wo": [[i, len(z[i][0])] for i in wer[:4]], "orte": len(wer)}
             c, g, s1, s2, gut = lerner.fragen(lernen.woerter(m, namen.get(m["i"], [])))
             if not gut or s1 < .7:
                 continue
@@ -323,7 +331,7 @@ class Lager:
                     f=m["f"], b=m["size"], s=m["s"], u=m["u"], x=m["x"], t=z.get("t", []), o=m["path"], p=len(m["parts"]),
                     cv=cover if isinstance(cover, int) and self.zeichenbar(cover) else 0, eigen=z.get("eigen", 0) if cover == "eigen" else 0,
                     std=[f for f in m["cover"] if self.zeichenbar(f)], img=m["img"], w=z.get("w", 0), k=z.get("k", 0), v=z.get("v") or (m.get("vor") or [None])[0],
-                    vt=z.get("vt") or (m.get("vor") or ["", ""])[1], a=z.get("auto", 0) if z.get("c") else 0, dp=m.get("doppelt", ""), e=int(m["path"].startswith("00_Eingang/")))
+                    vt=z.get("vt") or (m.get("vor") or ["", ""])[1], a=z.get("auto", 0) if z.get("c") else 0, dp=m.get("doppelt"), e=int(m["path"].startswith("00_Eingang/")))
 
     def teile_json(self, m):
         return [[p["id"], p["n"], p["g"], p["fig"], [[f, e, s, g] for f, e, s, g in p["v"]], (self.vorschau.get(p["id"]) or (0, 0, None))[2]] for p in m["parts"]]

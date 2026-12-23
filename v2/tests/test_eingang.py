@@ -155,7 +155,8 @@ def test_ablauf(tmp_path, monkeypatch):
         o = n["00_Eingang/Ork Trupp"]
         assert (o["c"], o["g"]) == ("Miniaturen", "Orks") and o["a"]
         d = n["00_Eingang/Nochmal"]
-        assert d["c"] == "?" and d["dp"] == "Ork Boss 3"
+        assert d["c"] == "?" and (d["dp"]["da"], d["dp"]["von"]) == (1, 1)
+        assert next(m["n"] for m in c.get("/api/bibliothek").json()["m"] if m["i"] == d["dp"]["wo"][0][0]) == "Ork Boss 3"
         # Rückgängig bleibt rückgängig
         c.post(f"/api/modell/{o['i']}", json={"c": None, "g": None})
         main.L.einlesen()
@@ -189,8 +190,9 @@ def test_gleicher_inhalt(tmp_path, monkeypatch):
         monkeypatch.setattr(main, k, str(v))
     lager = main.Lager()
     lager.einlesen()
-    dp = lambda: {m["path"].split("/")[1]: m["doppelt"] for m in lager.modelle.values() if m["path"].startswith("00_Eingang/")}
-    assert dp() == {"Umbenannt": "Boss", "Nur Name": "", "Grosse Kopie": "Riese", "Riese neu": ""}
+    wer = lambda d: d and (lager.modelle[d["wo"][0][0]]["n"], d["da"], d["von"], d["neu"])
+    dp = lambda: {m["path"].split("/")[1]: wer(m["doppelt"]) for m in lager.modelle.values() if m["path"].startswith("00_Eingang/")}
+    assert dp() == {"Umbenannt": ("Boss", 2, 2, []), "Nur Name": None, "Grosse Kopie": ("Riese", 1, 1, []), "Riese neu": None}
     # Beim zweiten Mal wird nichts erneut gelesen, nur Geändertes
     gelesen = []
     echt = main.pruefsumme
@@ -200,4 +202,4 @@ def test_gleicher_inhalt(tmp_path, monkeypatch):
     (f / "00_Eingang/Nur Name/kopf.stl").write_bytes(b"a" * 500)
     os.utime(f / "00_Eingang/Nur Name/kopf.stl", (1, 1))
     lager.einlesen()
-    assert len(gelesen) == 1 and dp()["Nur Name"] == ""
+    assert len(gelesen) == 1 and dp()["Nur Name"] == ("Boss", 1, 2, ["arm.stl"])

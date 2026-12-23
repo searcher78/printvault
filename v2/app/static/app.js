@@ -144,7 +144,7 @@ async function postLesen() {
   } catch { sag('Der Link ist unvollständig'); }
 }
 addEventListener('hashchange', postLesen);
-const istSicher = (m) => m.c === '?' && m.v && !m.vt.startsWith('Unsicher');
+const istSicher = (m) => m.c === '?' && !m.dp && m.v && !m.vt.startsWith('Unsicher');
 // Was noch unsortiert ist, bekommt den ganzen Vorschlag. Schon Einsortiertes bekommt nur den Namen, und die Art nur im selben Bereich.
 const nurZeichen = (t) => norm(t).replace(/[^a-z0-9]/g, '');
 const offenePost = () => post.map(([o, n, c, g, vt]) => {
@@ -192,14 +192,23 @@ async function hochladen(D) {
   warten = Date.now() + 180000; takt();
 }
 let warten = 0;
+function vergleich(m) {
+  const { von, da, neu, wo, orte } = m.dp, alle = da === von;
+  const L = wo.map(([i, n]) => [mm(i), n]).filter(([x]) => x);
+  return `<div class="vergleich"><h3 class="warn">${alle ? (von === 1 ? 'Die Datei hast du schon' : `Alle ${von} Dateien hast du schon`) : `${da} von ${von} Dateien hast du schon`}</h3>
+${L.map(([x, n]) => `<button class="reihe" data-a="auf" data-i="${x.i}">${bild(x)}</span><div><h3>${h(x.n)}</h3><small>${h([x.c === '?' ? 'Auch neu, noch nicht einsortiert' : ort(x), `${n} von ${von} gleich`].join(' · '))}</small></div></button>`).join('')}
+${orte > L.length ? `<small>und ${zahl(orte - L.length, 'weiteres Modell', 'weitere Modelle')}</small>` : ''}
+${alle ? '' : `<details><summary>${zahl(von - da, 'Datei ist', 'Dateien sind')} neu</summary><small>${neu.map(h).join('<br>')}${von - da > neu.length ? '<br>…' : ''}</small></details>`}
+${m.e && info.eingang?.an ? knopf('doppelt', alle ? 'Ist doppelt, zur Seite legen' : 'Trotzdem zur Seite legen', 'breit rand', { i: m.i }) : ''}</div>`;
+}
 function klaerenSeite() {
   const L = M.filter((m) => m.c === '?'), sicher = L.filter(istSicher), post = offenePost();
   return `<main class="roll" id="roll"><div class="inhalt"><h1>Zu klären</h1><p>${L.length ? 'Neue und unklare Sachen. Tippe an, wohin sie gehören. Die Dateien selbst bleiben, wo sie sind.' : 'Alles einsortiert.'}</p>
 ${post.length ? `<article class="karte"><div class="in"><div class="kopfz"><h2>${zahl(post.length, 'Vorschlag', 'Vorschläge')} im Link</h2><small>Trägt bessere Namen und die passende Einordnung ein. Was noch unsortiert ist, bestätigst du danach selbst.</small></div>${knopf('post', 'Vorschläge eintragen', 'breit ak')}</div></article>` : ''}
 ${sicher.length > 1 ? knopf('alle-v', `Alle ${sicher.length} Vorschläge übernehmen`, 'breit ak') : ''}
 ${eingangTeil()}
-<div class="karten">${L.map((m) => `<article class="karte"><button data-a="auf" data-i="${m.i}" aria-label="${h(m.n)} ansehen">${bild(m)}</span></button><div class="in"><div class="kopfz"><h2>${h(m.n)}</h2><small>${h(m.vt || zahl(m.f, 'Datei', 'Dateien'))}</small>${m.dp ? `<small class="warn">Vermutlich schon vorhanden: ${h(m.dp)}</small>` : ''}</div>
-${m.dp && m.e && info.eingang?.an ? knopf('doppelt', 'Ist doppelt, zur Seite legen', 'breit rand', { i: m.i }) : ''}
+<div class="karten">${L.map((m) => `<article class="karte"><button data-a="auf" data-i="${m.i}" aria-label="${h(m.n)} ansehen">${bild(m)}</span></button><div class="in"><div class="kopfz"><h2>${h(m.n)}</h2><small>${h(m.vt || zahl(m.f, 'Datei', 'Dateien'))}</small></div>
+${m.dp ? vergleich(m) : ''}
 ${m.v ? knopf('ort', 'Stimmt: ' + h(m.v.filter((x) => x !== 'Sonstiges').join(' › ')), 'breit hell', { i: m.i, c: m.v[0], g: m.v[1] || 'Sonstiges' }) : ''}
 <div class="zwei">${REIHE.filter((c) => c !== m.v?.[0]).map((c) => knopf('ort', c, 'wahl', { i: m.i, c, g: 'Sonstiges' })).join('')}</div></div></article>`).join('')}</div></div></main>`;
 }
