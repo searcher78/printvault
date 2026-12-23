@@ -186,7 +186,7 @@ ${t.auftraege.map((a) => `<div class="auftrag"><h3>${h(a.name)}</h3><small>${h(w
 <div class="umbruch">${t.link ? `<a class="link" href="${h(t.link)}" target="_blank" rel="noopener noreferrer">Kanal öffnen</a>` : ''}${t.hinweis ? knopf('tg', 'Kanal neu anlegen', 'link', { was: 'kanal' }) : ''}${knopf('tg-weg', TG.weg ? 'Wirklich trennen' : 'Trennen', 'link')}</div>`);
 }
 function telegramMalen() {
-  const e = $('#tg'); if (e && !e.contains(document.activeElement?.matches('input') ? document.activeElement : null)) e.innerHTML = telegramTeil();
+  const e = $('#telegram'); if (e && !e.contains(document.activeElement?.matches('input') ? document.activeElement : null)) e.innerHTML = telegramTeil();
 }
 async function telegramTun(was, d = {}) {
   if (TG.warten) return;
@@ -243,7 +243,7 @@ function klaerenSeite() {
 ${post.length ? `<article class="karte"><div class="in"><div class="kopfz"><h2>${zahl(post.length, 'Vorschlag', 'Vorschläge')} im Link</h2><small>Trägt bessere Namen und die passende Einordnung ein. Was noch unsortiert ist, bestätigst du danach selbst.</small></div>${knopf('post', 'Vorschläge eintragen', 'breit ak')}</div></article>` : ''}
 ${sicher.length > 1 ? knopf('alle-v', `Alle ${sicher.length} Vorschläge übernehmen`, 'breit ak') : ''}
 ${eingangTeil()}
-<div id="tg">${telegramTeil()}</div>
+<div id="telegram">${telegramTeil()}</div>
 <div class="karten">${L.map((m) => `<article class="karte"><button data-a="auf" data-i="${m.i}" aria-label="${h(m.n)} ansehen">${bild(m)}</span></button><div class="in"><div class="kopfz"><h2>${h(m.n)}</h2><small>${h(m.vt || zahl(m.f, 'Datei', 'Dateien'))}</small></div>
 ${m.dp ? vergleich(m) : ''}
 ${m.v ? knopf('ort', 'Stimmt: ' + h(m.v.filter((x) => x !== 'Sonstiges').join(' › ')), 'breit hell', { i: m.i, c: m.v[0], g: m.v[1] || 'Sonstiges' }) : ''}
@@ -314,11 +314,12 @@ function malen() {
   malen.tab = S.tab; ueber(); lauf();
 }
 function ueber() {
-  const alt = $('.detail')?.scrollTop, warOffen = ueber.offen === S.offen;
+  const alt = $('.detail')?.scrollTop, warOffen = ueber.offen === S.offen, altT = $('#troll')?.scrollTop, warTeile = ueber.teile === S.teile;
   $('#ueber').innerHTML = detail() + teileSeite() + (S.blatt ? `<div class="blatt"><button class="zu" data-a="blatt-zu" aria-label="Filter schließen"></button><div class="in">${FILTER.map(([n, l]) => `<div class="stapel"><small>${n}</small><div class="umbruch">${l.map(([k, b]) => knopf('filter', b, 'chip', { k }, S.f[k])).join('')}</div></div>`).join('')}${knopf('blatt-zu', zahl(treffer().alle.length, 'Modell', 'Modelle') + ' zeigen', 'breit ak')}${knopf('neu', 'Ordner neu einlesen', 'breit rand')}</div></div>` : '');
   document.querySelectorAll('.rund').forEach((b) => b.setAttribute('aria-label', 'Zurück'));
   if (alt && warOffen && $('.detail')) $('.detail').scrollTop = alt;
-  ueber.offen = S.offen; bilder($('#ueber')); teileListe();
+  ueber.offen = S.offen; ueber.teile = S.teile; bilder($('#ueber')); teileListe();
+  if (altT && warTeile && $('#troll')) $('#troll').scrollTop = altT;
 }
 let toastUhr;
 function sag(text, zurueck) {
