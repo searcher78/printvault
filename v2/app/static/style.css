@@ -118,3 +118,4 @@ a.link{display:inline-flex;align-items:center}.auftrag{padding:8px 0;border-bott
 .detail{width:420px;border-left:1px solid #3a4046}.teile{left:248px}
 }
 @media(prefers-reduced-motion:reduce){.b img{transition:none}}
+.original{overflow-wrap:anywhere;user-select:all}.tgkasten .reihe{padding-left:0;padding-right:0}

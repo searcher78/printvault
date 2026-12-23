@@ -7,3 +7,4 @@ cascadio==0.1.1
 watchdog==7.1.1
 telethon==1.46.0
 cryptg==0.6.1
+anthropic==2.25.0

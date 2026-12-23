@@ -32,6 +32,7 @@ from starlette.requests import ClientDisconnect
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+import ki
 import lernen
 import scan
 import telegram
@@ -361,8 +362,8 @@ class Lager:
         z = self.stand.get(m["i"], {})
         c = z.get("cover")
         cover = c if c == "eigen" or c in self.dateien else None
-        return dict(i=m["i"], n=z.get("n") or m["n"], c=z.get("c") or m["c"], g=z["g"] if "g" in z else m["g"], by=m["by"], d=z.get("d") or m["d"],
-                    f=m["f"], b=m["size"], s=m["s"], u=m["u"], x=m["x"], t=z.get("t", []), o=m["path"], p=len(m["parts"]),
+        return dict(i=m["i"], n=z.get("n") or z.get("kn") or m["n"], on=m["n"], ki=z.get("ki", 0), c=z.get("c") or m["c"], g=z["g"] if "g" in z else m["g"], by=m["by"] or z.get("kb", ""), d=z.get("d") or m["d"],
+                    f=m["f"], b=m["size"], s=m["s"], u=m["u"], x=m["x"], t=z["t"] if "t" in z else z.get("kt", []), o=m["path"], p=len(m["parts"]),
                     cv=cover if isinstance(cover, int) and self.zeichenbar(cover) else 0, eigen=z.get("eigen", 0) if cover == "eigen" else 0,
                     std=[f for f in m["cover"] if self.zeichenbar(f)], img=m["img"], w=z.get("w", 0), k=z.get("k", 0), v=z.get("v") or (m.get("vor") or [None])[0],
                     vt=z.get("vt") or (m.get("vor") or ["", ""])[1], a=z.get("auto", 0) if z.get("c") else 0, ab=m["seit"] or 0, dp=m.get("doppelt"), e=int(m["path"].startswith("00_Eingang/")))
@@ -373,7 +374,7 @@ class Lager:
     def fortschritt(self):
         c = [f for m in self.modelle.values() for f in m["cover"] if self.zeichenbar(f)]
         t = [p["id"] for m in self.modelle.values() for p in m["parts"] if self.zeichenbar(p["id"])]
-        return dict(eingang=E.stand() if E else {"an": False}, telegram=T.stand() if T else {"an": False}, version=self.version, liest=self.liest, zuletzt=self.zuletzt, gesperrt=self.gesperrt[:50], dateien=len(self.dateien),
+        return dict(eingang=E.stand() if E else {"an": False}, telegram=T.stand() if T else {"an": False}, ki=K.stand() if K else {"an": False}, version=self.version, liest=self.liest, zuletzt=self.zuletzt, gesperrt=self.gesperrt[:50], dateien=len(self.dateien),
                     cover=[sum(1 for f in c if self.fertig(f)), len(c)], teile=[sum(1 for f in t if self.fertig(f)), len(t)])
 
     def setzen(self, i, neu):
@@ -388,6 +389,7 @@ class Lager:
 L: Lager = None
 E: Eingang = None
 T: telegram.Telegram = None
+K: ki.Benenner = None
 SICHER = .93  # ab dieser nachgemessenen Trefferquote wird ohne Rückfrage einsortiert
 
 
@@ -560,6 +562,14 @@ async def telegram_tun(req):
         raise HTTPException(400, str(e))
 
 
+async def ki_tun(req):
+    d = await nur_json(req)
+    try:
+        return js(req, await run_in_threadpool(K.tun, req.path_params["was"], d))
+    except ki.Fehler as e:
+        raise HTTPException(400, str(e))
+
+
 async def doppelt(req):
     """Ein Modell aus dem Eingang nach 00_Eingang/_Duplikate legen oder zurückholen. Gelöscht wird nichts."""
     d = await nur_json(req)
@@ -698,8 +708,9 @@ async def fehler(req, e):
 
 @contextlib.asynccontextmanager
 async def leben(app):
-    global L, E, T
+    global L, E, T, K
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
     L = Lager()
     threading.Thread(target=L.arbeiter, daemon=True).start()
 
@@ -710,6 +721,8 @@ async def leben(app):
     E = Eingang(EINGANG, neues)
     T = telegram.Telegram(DATA, E)
     T.start()
+    K = ki.Benenner(DATA, L)
+    K.start()
 
     async def takt():
         while True:
@@ -720,8 +733,9 @@ async def leben(app):
     yield
     t.cancel()
     await T.ende()
-    L.ende = E.ende = True
+    L.ende = E.ende = K.ende = True
     E.los.set()
+    K.los.set()
     with L.neu:
         L.neu.notify_all()
 
@@ -737,6 +751,7 @@ app = Starlette(lifespan=leben, exception_handlers={HTTPException: fehler}, rout
     Route("/api/hochladen", hochladen, methods=["POST"]),
     Route("/api/doppelt", doppelt, methods=["POST"]),
     Route("/api/telegram/{was}", telegram_tun, methods=["POST"]),
+    Route("/api/ki/{was}", ki_tun, methods=["POST"]),
     Route("/api/paket", paket, methods=["POST"]),
     Route("/bild/{f:int}.webp", bild),
     Route("/eigen/{i:int}.webp", eigenes_bild),

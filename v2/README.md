@@ -1,6 +1,6 @@
 # PrintVault 2
 
-Weboberfläche für eine geordnete 3D-Druck-Sammlung, für Browser und Handy. Läuft als ein einzelner Container, ohne KI-Server und ohne Cloud.
+Weboberfläche für eine geordnete 3D-Druck-Sammlung, für Browser und Handy. Läuft als ein einzelner Container, ohne KI-Server. Ins Netz geht es nur für Telegram und das Benennen, beides ist freiwillig.
 
 - Ein Set ist eine Kachel. Einzelne Teile lassen sich mit Bild auswählen und zusammen laden.
 - Vorschaubilder entstehen selbst: mitgeliefertes Foto, Bild aus der 3MF, zusammengebautes Modell oder die vier größten Teile. STL, OBJ, 3MF, STEP sowie die Bilder in CTB und GOO.
@@ -9,6 +9,7 @@ Weboberfläche für eine geordnete 3D-Druck-Sammlung, für Browser und Handy. L�
 - Eingang (optional): Archive (ZIP, RAR, 7z, mehrteilig) werden entpackt, neue Modelle anhand der vorhandenen Ordnung einsortiert oder vorgeschlagen, Dateien lassen sich im Browser hinzufügen.
 - Doppeltes aus dem Eingang wird am Inhalt erkannt, auch wenn Dateien umbenannt wurden (Prüfsumme, über 8 MB mit Stichproben). Es wird nur gemeldet und auf Wunsch nach `_Duplikate` gelegt, nie gelöscht.
 - Telegram (optional): Beiträge, die man an den eigenen privaten Kanal „PrintVault“ weiterleitet, lädt der Server direkt in den Eingang, mit Bild und Namen. Abgebrochenes geht dort weiter, wo es aufgehört hat, der Stand erscheint als Antwort im Kanal.
+- Namen und Stichwörter (optional): Claude schaut Vorschaubilder und Dateinamen an und benennt Modelle, siehe unten. Der Originalname bleibt sichtbar und durchsuchbar.
 - Der Dateiordner wird **nur gelesen**, geschrieben wird allein in `00_Eingang`, wenn er unter `/eingang` eingebunden ist. Einordnung, Namen, Merkliste und eigene Fotos stehen in `/data`.
 
 ## Start
@@ -33,6 +34,14 @@ Danach `http://<server>:8766` öffnen. Es gibt keine Anmeldung, also nur im eige
 Braucht den verbundenen Eingang. Verbunden wird im Browser unter „Zu klären“ mit eigener `api_id` und `api_hash` von my.telegram.org, Telefonnummer und Code. Den Kanal legt PrintVault an und liest nur diesen.
 
 Die Sitzung in `/data/telegram` ist ein **voller Zugang zum Telegram-Konto**: nicht weitergeben und nicht mitsichern. „Trennen“ meldet sie ab und löscht sie, das geht auch in Telegram unter Einstellungen, Geräte.
+
+## Namen und Stichwörter
+
+Eingerichtet wird im Browser unter „Zu klären“ mit einem eigenen Schlüssel von platform.claude.com (Guthaben wird dort aufgeladen). Danach erst zehn Modelle ausprobieren oder gleich alle benennen, Neues auf Wunsch von selbst.
+
+- Verschickt werden je Modell bis zu vier kleine Vorschaubilder und bis zu 60 Dateinamen, nie 3D-Dateien oder eigene Fotos. Ordner, die mit „Eigene Figuren“ beginnen, werden ausgelassen.
+- Ordner und Dateien werden nicht umbenannt. Von Hand eingetragene Namen und Stichwörter gehen vor, außer man lässt ein einzelnes Modell ausdrücklich neu benennen.
+- Der Schlüssel liegt in `/data/ki` (nicht mitsichern) und wird nie wieder angezeigt.
 
 ## Ordner
 

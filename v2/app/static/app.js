@@ -211,6 +211,45 @@ async function telegramTun(was, d = {}) {
   } finally { TG.warten = false; TG.weg = false; telegramMalen(); }
   clearTimeout(takt.u); takt.u = setTimeout(takt, 3000);
 }
+// Namen und Stichwörter von Claude. Der Schlüssel wird nur hingeschickt und nie wieder angezeigt
+const KI = { auf: false, key: '', warten: false };
+const geld = (d) => d < .01 ? 'unter 1 Cent' : d.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' $';
+function kiTeil() {
+  const k = info.ki || {}, hin = k.hinweis ? `<p class="hinweis" style="margin:0">${h(k.hinweis)}</p>` : '';
+  const tat = (was, text, art = 'breit ak', d = {}) => knopf('ki', KI.warten ? 'Einen Moment …' : text, art, { was, ...d });
+  const kasten = (x) => `<div class="tgkasten"><h2>Namen und Stichwörter</h2>${hin}${x}</div>`;
+  if (!k.an) {
+    if (!KI.auf) return knopf('ki-auf', 'Automatisch benennen lassen', 'breit rand');
+    return kasten(`<p class="mu">Claude schaut sich Vorschaubilder und Dateinamen an und vergibt Namen und Stichwörter. Der Originalname bleibt daneben stehen.</p>
+<ol class="mu"><li>Öffne <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">platform.claude.com</a> und lade dort unter „Billing“ Guthaben auf. Es ist von deinem Claude-Abo getrennt.</li><li>Lege unter „API keys“ einen Schlüssel an und kopiere ihn hierher.</li></ol>
+<label class="feld">API-Schlüssel<input id="kikey" type="password" value="${h(KI.key)}" placeholder="sk-ant-…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+${tat('schluessel', 'Schlüssel prüfen und speichern')}<small>Der Schlüssel bleibt auf diesem Server. An Anthropic gehen nur kleine Vorschaubilder sowie Ordner- und Dateinamen, keine 3D-Dateien und keine eigenen Fotos. Dort können sie bis zu 30 Tage gespeichert bleiben. „Eigene Figuren“ werden ganz ausgelassen.</small>${knopf('ki-zu', 'Abbrechen', 'breit rand')}`);
+  }
+  const preis = k.schaetzung.find(([m]) => m === k.modell)[1], laeuft = k.alle && k.offen > k.pech || k.probe || k.reihe.length;
+  const Z = M.filter((m) => m.ki).sort((a, b) => b.ki - a.ki).slice(0, 10);
+  return kasten(`${laeuft && !k.hinweis ? `<p class="mu">${k.alle ? `Läuft, noch ${zahl(k.offen, 'Modell', 'Modelle')}.` : k.probe ? `Probelauf, noch ${k.probe}.` : 'Läuft.'}</p>` : ''}
+${!laeuft && k.offen ? `<p class="mu">${zahl(k.offen, 'Modell hat', 'Modelle haben')} noch keinen Namen von Claude.${k.pech ? ` Bei ${k.pech} hat es nicht geklappt.` : ''}</p>` : ''}
+${laeuft ? tat('stopp', 'Anhalten', 'breit rand') : k.offen ? `${k.offen > 10 ? tat('probe', 'Mit 10 Modellen ausprobieren', k.anzahl ? 'breit rand' : 'breit ak') : ''}${tat('alle', `Alle ${k.offen} benennen (geschätzt ${geld(preis)})`, k.anzahl || k.offen <= 10 ? 'breit ak' : 'breit rand')}` : '<p class="mu">Alle Modelle sind benannt.</p>'}
+${knopf('ki', '<i></i>Neue Modelle automatisch benennen', 'haken', { was: 'auto' }, k.auto)}
+<label class="feld">Genauigkeit<select id="kimodell">${[['claude-opus-5-6', 'Genau (Claude Opus 5.6)'], ['claude-haiku-5-5', 'Günstig (Claude Haiku 5.5)']].map(([m, t]) => `<option value="${m}"${m === k.modell ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+${Z.length ? `<div><h2>Zuletzt benannt</h2>${Z.map((m) => `<button class="reihe" data-a="auf" data-i="${m.i}">${bild(m)}</span><div><h3>${h(m.n)}</h3><small>${h(original(m))}</small></div></button>`).join('')}</div>` : ''}
+<small>${k.anzahl ? `Bisher ${zahl(k.anzahl, 'Anfrage', 'Anfragen')}, zusammen etwa ${geld(k.kosten)}.` : 'Noch keine Kosten.'}</small>
+<div class="umbruch">${knopf('ki-weg', KI.weg ? 'Schlüssel wirklich löschen' : 'Schlüssel löschen', 'link')}</div>`);
+}
+const original = (m) => m.o.split('/').pop();
+function kiMalen() {
+  const e = $('#ki'), a = document.activeElement; if (!e || (a?.matches('input,select') && e.contains(a))) return;
+  e.innerHTML = kiTeil(); bilder(e);
+}
+async function kiTun(was, d = {}) {
+  if (KI.warten) return;
+  document.activeElement?.blur?.(); KI.warten = true; kiMalen();
+  try {
+    info.ki = await api(`api/ki/${was}`, d);
+    if (was === 'schluessel') Object.assign(KI, { auf: false, key: '' });
+  } finally { KI.warten = false; KI.weg = false; kiMalen(); }
+  clearTimeout(takt.u); takt.u = setTimeout(takt, 3000);
+}
 let hoch = false, wahl;
 async function hochladen(D) {
   if (hoch || !D.length) return;
@@ -257,6 +296,7 @@ ${post.length ? `<article class="karte"><div class="in"><div class="kopfz"><h2>$
 ${sicher.length > 1 ? knopf('alle-v', `Alle ${sicher.length} Vorschläge übernehmen`, 'breit ak') : ''}
 ${eingangTeil()}
 <div id="telegram">${telegramTeil()}</div>
+<div id="ki">${kiTeil()}</div>
 <div class="karten">${L.map((m) => `<article class="karte"><button data-a="auf" data-i="${m.i}" aria-label="${h(m.n)} ansehen">${bild(m)}</span></button><div class="in"><div class="kopfz"><h2>${h(m.n)}</h2><small>${h(m.vt || zahl(m.f, 'Datei', 'Dateien'))}</small></div>
 ${m.dp ? vergleich(m) : ''}
 ${m.v ? knopf('ort', 'Stimmt: ' + h(m.v.filter((x) => x !== 'Sonstiges').join(' › ')), 'breit hell', { i: m.i, c: m.v[0], g: m.v[1] || 'Sonstiges' }) : ''}
@@ -278,9 +318,11 @@ ${B.length > 1 ? `<div class="minis">${B.slice(0, 12).map((f) => knopf('bild', `
 ${bambu && breit() && m.d !== 'SLA' ? `<a class="breit ak" href="bambustudio://open?file=${encodeURIComponent(url(bambu))}">In Bambu Studio öffnen</a>` : ''}
 ${knopf('alles', `Alles laden (${gr(m.b)})`, 'breit rand')}</div>
 <div class="stapel"><h2>Dateien</h2><div>${h(m.x.map((x) => `${x[1]} ${x[0] === 'Bilder' && x[1] === 1 ? 'Bild' : x[0]}`).join(' · '))}</div>
-<div>${m.s && m.u ? 'Mit und ohne Stützen vorhanden' : m.s ? 'Mit Stützen vorhanden' : m.u ? 'Ohne Stützen' : 'Keine Angabe zu Stützen'}</div>${m.ab ? `<div>Hinzugefügt: ${tag(m.ab)}</div>` : ''}<div class="pfad">${h(m.o)}</div></div>
+<div>${m.s && m.u ? 'Mit und ohne Stützen vorhanden' : m.s ? 'Mit Stützen vorhanden' : m.u ? 'Ohne Stützen' : 'Keine Angabe zu Stützen'}</div>${m.ab ? `<div>Hinzugefügt: ${tag(m.ab)}</div>` : ''}</div>
+<div class="stapel"><h2>Originalname</h2><div class="original">${h(original(m))}</div><div class="pfad">${h(m.o)}</div></div>
 ${[m.g === 'Sonstiges' ? '' : m.g, m.by, ...m.t].some(Boolean) ? `<div class="stapel"><h2>Ähnliches finden</h2><div class="umbruch">${[m.g === 'Sonstiges' ? '' : m.g, m.by, ...m.t].filter(Boolean).map((t) => knopf('stich', h(t), 'chip', { t })).join('')}</div></div>` : ''}
 <div class="stapel"><h2>Ändern</h2><label class="feld">Name<input data-f="n" value="${h(m.n)}" maxlength="200"></label>
+${m.n !== m.on || info.ki?.an ? `<div class="umbruch">${m.n !== m.on ? knopf('on', 'Originalnamen verwenden', 'chip') : ''}${info.ki?.an ? knopf('ki-eins', info.ki.jetzt === m.i || info.ki.reihe.includes(m.i) ? 'Claude überlegt …' : m.ki ? 'Neu benennen lassen' : 'Von Claude benennen lassen', 'chip') : ''}</div>` : ''}
 <label class="feld">Einordnung<select data-f="ort">${m.c === '?' ? '<option value="">Bitte wählen</option>' : ''}${G.map((g) => `<option value="${h(g)}"${g === m.c + '/' + m.g ? ' selected' : ''}>${h(g.replace('/', ' › '))}</option>`).join('')}</select></label>
 <label class="feld">Stichwörter, mit Komma getrennt<input data-f="t" value="${h(m.t.join(', '))}" maxlength="500"></label>
 <div class="zwei">${['SLA', 'FDM'].map((d) => knopf('d', DRUCK[d], 'wahl', { d }, m.d === d)).join('')}</div></div></div></section>`;
@@ -399,17 +441,24 @@ const TUN = {
   'tg-auf': () => { TG.auf = true; telegramMalen(); }, 'tg-zu': () => { Object.assign(TG, { auf: false, f: {} }); telegramMalen(); },
   'tg-weg': () => { if (TG.weg) return versuch(() => telegramTun('trennen')); TG.weg = true; telegramMalen(); setTimeout(() => { TG.weg = false; telegramMalen(); }, 5000); },
   tg: (d) => versuch(() => telegramTun(d.was, d.nr ? { nr: +d.nr } : { ...TG.f })),
+  'ki-auf': () => { KI.auf = true; kiMalen(); }, 'ki-zu': () => { Object.assign(KI, { auf: false, key: '' }); kiMalen(); },
+  'ki-weg': () => { if (KI.weg) return versuch(() => kiTun('trennen')); KI.weg = true; kiMalen(); setTimeout(() => { KI.weg = false; kiMalen(); }, 5000); },
+  ki: (d) => versuch(() => d.was === 'auto' ? kiTun('einstellen', { auto: !info.ki.auto }) : kiTun(d.was, d.was === 'schluessel' ? { schluessel: KI.key } : {})),
+  'ki-eins': () => versuch(async () => { await kiTun('modell', { modell: S.offen }); ueber(); }),
+  on: () => versuch(async () => { const m = mm(S.offen), alt = m.n; await setze(m.i, { n: m.on }); malen(); sag('Originalname eingetragen', () => versuch(async () => { await setze(m.i, { n: alt }); malen(); })); }),
   neu: () => versuch(async () => { await api('api/einlesen', {}); sag('Die Ordner werden neu eingelesen'); setTimeout(takt, 1500); }),
 };
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (b && TUN[b.dataset.a]) TUN[b.dataset.a](b.dataset, b); });
 let uhr;
 document.addEventListener('input', (e) => {
   if (e.target.dataset.tg) TG.f[e.target.dataset.tg] = e.target.value;
+  if (e.target.id === 'kikey') KI.key = e.target.value;
   if (e.target.id === 'q') { S.q = e.target.value; S.n = 48; clearTimeout(uhr); uhr = setTimeout(() => { ergebnis(); $('#roll').scrollTop = 0; }, 120); }
   if (e.target.id === 'tq') { S.tq = e.target.value; S.tg = ''; clearTimeout(uhr); uhr = setTimeout(teileListe, 120); }
 });
 document.addEventListener('change', (e) => {
   if (e.target.id === 'sort') { S.sort = e.target.value; S.n = 48; try { localStorage.pvSort = S.sort; } catch { /* egal */ } ergebnis(); $('#roll').scrollTop = 0; $('#sort').focus(); return; }
+  if (e.target.id === 'kimodell') { versuch(() => kiTun('einstellen', { modell: e.target.value })); return; }
   const f = e.target.dataset?.f, v = e.target.value; if (!f || !S.offen) return;
   versuch(async () => {
     if (f === 'n') await setze(S.offen, { n: v.trim() || null });
@@ -435,16 +484,20 @@ async function nachladen() {
 async function takt() {
   try {
     const n = await api('api/status'), masse = info.teile && n.teile[0] !== info.teile[0];
-    const eAlt = JSON.stringify(info.eingang); info = n;
-    if (geladen === n.zuletzt + '' && !hoch && S.tab === 'klaeren' && !zurueckTiefe() && eAlt !== JSON.stringify(n.eingang) && !document.activeElement?.matches('input,select')) malen(); else telegramMalen();
+    const eAlt = JSON.stringify(info.eingang), kAlt = info.ki; info = n;
+    if (geladen === n.zuletzt + '' && !hoch && S.tab === 'klaeren' && !zurueckTiefe() && eAlt !== JSON.stringify(n.eingang) && !document.activeElement?.matches('input,select')) malen(); else { telegramMalen(); kiMalen(); }
     const k = n.zuletzt + '';
     if (k !== geladen) {
       await nachladen(); geladen = k;
       // nichts wegwerfen, was gerade getippt wird
       if (!hoch && !document.activeElement?.matches('input,select')) malen(); else if ($('#roll')) ergebnis();
+    } else if (kAlt && (kAlt.anzahl !== n.ki.anzahl || kAlt.jetzt !== n.ki.jetzt || kAlt.reihe?.length !== n.ki.reihe?.length)) {
+      // Claude hat etwas benannt. Die Übersicht nur auffrischen, wenn dabei niemandem etwas wegspringt
+      M = (await api('api/bibliothek')).m; vorbereiten(); kiMalen();
+      if (!document.activeElement?.matches('input,select')) { if (S.offen && !S.teile && !S.blatt) ueber(); if (S.tab === 'modelle' && !$('#roll')?.scrollTop) ergebnis(); }
     } else if (masse && S.teile) { T = await api('api/teile'); }
     lauf();
   } catch (e) { if (!M.length) $('#app').innerHTML = '<p class="laedt">PrintVault ist gerade nicht erreichbar.</p>'; }
-  clearTimeout(takt.u); takt.u = setTimeout(takt, info.liest || !M.length || info.eingang?.laeuft || Date.now() < warten || info.telegram?.auftraege?.some((a) => ['laedt', 'ablegen', 'geladen'].includes(a.zustand) && !a.grund) ? 3000 : info.teile?.[0] < info.teile?.[1] ? 15000 : 60000);
+  clearTimeout(takt.u); takt.u = setTimeout(takt, info.liest || !M.length || info.eingang?.laeuft || Date.now() < warten || (info.ki?.jetzt || info.ki?.probe || info.ki?.reihe?.length) && !info.ki.hinweis || info.telegram?.auftraege?.some((a) => ['laedt', 'ablegen', 'geladen'].includes(a.zustand) && !a.grund) ? 3000 : info.teile?.[0] < info.teile?.[1] ? 15000 : 60000);
 }
 postLesen().then(takt);
