@@ -212,7 +212,7 @@ function auffrischen(id, text) {
   const e = $(id), a = document.activeElement; if (!e || stand.get(e) === text || (a?.matches('input,select') && e.contains(a))) return;
   stand.set(e, text); e.innerHTML = text; bilder(e);
 }
-const TEILE = { '#neulauf': () => neuLauf(), '#neulisten': () => neuListen(), '#telegram': () => telegramTeil(), '#ki': () => kiTeil(), '#ordner': () => ordnerTeil(), '#faecher': () => faecher() };
+const TEILE = { '#neulauf': () => neuLauf(), '#neulisten': () => neuListen(), '#telegram': () => telegramTeil(), '#ki': () => kiTeil(), '#ordner': () => ordnerTeil(), '#doppelte': () => doppeltTeil(), '#faecher': () => faecher() };
 function neuMalen() { auffrischen('#neulauf', neuLauf()); auffrischen('#neulisten', neuListen()); }
 // Telegram: Anmeldung und laufende Downloads. Eingaben bleiben in TG.f, damit sie beim Wechsel in die Telegram-App nicht verloren gehen
 const TG = { f: {}, warten: false };
@@ -333,6 +333,7 @@ ${G.map(([t, l]) => `<h2>${t} <span>${l.length}</span></h2>${t === 'Mit Vorschla
 const FAECHER = {
   telegram: ['Telegram', () => { const t = info.telegram || {}; return !t.an ? 'Braucht den Eingang' : t.hinweis && t.schritt !== 'passwort' && t.schritt !== 'code' ? 'Braucht deine Hilfe' : { an: 'Verbunden', code: 'Wartet auf den Code', passwort: 'Wartet auf dein Passwort' }[t.schritt] || 'Nicht verbunden'; }, () => `<div id="telegram" class="stapel weit">${telegramTeil()}</div>`],
   ki: ['Namen und Stichwörter', () => { const k = info.ki || {}; return !k.an ? 'Aus' : k.hinweis ? 'Braucht deine Hilfe' : k.auto ? 'Neue Modelle werden automatisch benannt' : 'Nur auf Wunsch'; }, () => `<div id="ki" class="stapel weit">${kiTeil()}</div>`],
+  doppelt: ['Doppeltes im Bestand', () => { const b = info.bestand || {}; return b.sucht ? suchText(b.sucht) : !b.fertig ? 'Noch nicht geprüft' : b.offen ? zahl(b.offen, 'Fund', 'Funde') : 'Nichts offen'; }, () => `<div id="doppelte" class="stapel weit">${doppeltTeil()}</div>`],
   ordner: ['Ordner und Eingang', () => info.eingang?.an ? 'Eingang verbunden' : 'Eingang nicht verbunden', () => `<div id="ordner" class="stapel weit">${ordnerTeil()}</div>`],
 };
 function ordnerTeil() {
@@ -348,7 +349,40 @@ function einstSeite() {
   return `<main class="roll" id="roll"><div class="inhalt schmal"><h1>Einstellungen</h1><div id="faecher">${faecher()}</div></div></main>`;
 }
 const faecher = () => Object.entries(FAECHER).map(([k, [n, wie]]) => knopf('hin', `<div><h3>${n}</h3><small>${h(wie())}</small></div>${svg('weiter')}`, 'fach', { t: 'einst', f: k })).join('');
-function einstMalen() { auffrischen('#ordner', ordnerTeil()); auffrischen('#faecher', faecher()); }
+// Doppeltes im Bestand: nur zeigen. Die Liste wird erst geholt, wenn jemand sie aufmacht
+const DP = { d: null, von: '', holt: false };
+const suchText = ([voll, da, alle]) => `${voll ? 'Große Dateien werden ganz verglichen' : 'Dateien werden verglichen'}, ${Math.floor(da / (alle || 1) * 100)} %`;
+async function doppeltHolen(k) {
+  if (DP.holt) return;
+  DP.holt = true;
+  try { DP.d = await api('api/doppelte'); DP.von = k; } catch { /* der nächste Takt versucht es wieder */ } finally { DP.holt = false; }
+  einstMalen();
+}
+function doppeltTeil() {
+  const b = info.bestand || {}, k = `${geladen} ${b.fertig}`, lauf = b.sucht ? hin(h(suchText(b.sucht))) : '';
+  if (!b.fertig) return lauf || '<p class="mu">Der Vergleich beginnt nach dem Einlesen.</p>';
+  if (DP.von !== k) doppeltHolen(k);
+  if (!DP.d) return lauf + '<p class="mu">Wird geladen …</p>';
+  const { ganz, kopien, teile, passt } = DP.d, weg = new Set(passt), da = (x) => mm(x.a ?? x.i) && (!('b' in x) || mm(x.b));
+  const zeile = (m, t) => `<button class="reihe" data-a="auf" data-i="${m.i}">${bild(m)}</span><div><h3>${h(m.n)}</h3><small>${h(t)}</small></div></button>`;
+  const fuss = (x) => weg.has(x.k) ? knopf('dp', 'Wieder anzeigen', 'breit rand', { k: x.k }) : knopf('dp', 'Soll so bleiben', 'breit rand', { k: x.k, p: 1 });
+  const G = (x) => `<article class="karte"><div class="in vergleich">${zeile(mm(x.a), `${ort(mm(x.a))} · ${gr(x.g)}`)}
+<small>${x.da === x.von ? (x.von === 1 ? 'Die Datei steckt auch in' : `Alle ${x.von} Dateien stecken auch in`) : `${x.da} von ${x.von} Dateien stecken auch in`}</small>${zeile(mm(x.b), `${ort(mm(x.b))} · ${zahl(mm(x.b).f, 'Datei', 'Dateien')}`)}${fuss(x)}</div></article>`;
+  const K = (x) => `<article class="karte"><div class="in vergleich">${zeile(mm(x.i), `${gr(x.g)} mehrfach`)}
+<details><summary>${[x.ordner.length ? zahl(x.ordner.length, 'Ordner', 'Ordner') : '', x.n ? zahl(x.n, 'Datei', 'Dateien') : ''].filter(Boolean).join(' und ')} ansehen</summary>
+${x.ordner.map(([a, c, n]) => `<p class="pfad"><b>${h(a || 'Oberster Ordner')}</b><br>${zahl(n, 'Datei', 'Dateien')}, alle auch in<br>${h(c || 'Oberster Ordner')}</p>`).join('')}
+${x.dateien.map((L) => { const o = L[0].slice(0, L[0].lastIndexOf('/') + 1); return `<p class="pfad">${L.map((r) => `<b>${h(r.slice(o.length))}</b>`).join('<br>')}${o ? `<br>in ${h(o.slice(0, -1))}` : ''}</p>`; }).join('')}${x.n > x.dateien.length ? '<p class="pfad">…</p>' : ''}</details>${fuss(x)}</div></article>`;
+  const auf = (L) => L.filter((x) => da(x) && !weg.has(x.k)), g = auf(ganz), i = auf(kopien), zu = [...ganz, ...kopien].filter((x) => da(x) && weg.has(x.k));
+  const T3 = teile.map(([ms, n, b]) => [ms.map(mm).filter(Boolean), n, b]).filter(([ms]) => ms.length);
+  return `${lauf}<p class="mu">Verglichen wird der Inhalt, nicht der Name. Hier wird nur angezeigt, an deinen Dateien ändert PrintVault nichts.</p>
+${g.length || i.length ? '' : hin('Nichts Doppeltes offen.')}
+${g.length ? `<h2>Ganze Modelle <span>${g.length}</span></h2>${g.map(G).join('')}` : ''}
+${i.length ? `<h2>Kopien im selben Modell <span>${i.length}</span></h2>${i.map(K).join('')}` : ''}
+${T3.length ? `<details class="mehr"><summary>Gemeinsame Teile (${T3.reduce((s, x) => s + x[1], 0)})</summary><p class="mu">Gleiche Dateien, die zu mehreren Bausätzen oder Varianten gehören. Das ist meistens Absicht, ohne sie wäre ein Bausatz unvollständig.</p>
+${T3.slice(0, 40).map(([ms, n, b]) => `<p class="pfad"><b>${zahl(n, 'Teil', 'Teile')}, ${gr(b)}</b><br>${ms.slice(0, 6).map((m) => h(m.n)).join('<br>')}${ms.length > 6 ? `<br>und ${ms.length - 6} weitere` : ''}</p>`).join('')}</details>` : ''}
+${zu.length ? `<details class="mehr"><summary>Soll so bleiben (${zu.length})</summary>${zu.map((x) => 'b' in x ? G(x) : K(x)).join('')}</details>` : ''}`;
+}
+function einstMalen() { auffrischen('#doppelte', doppeltTeil()); auffrischen('#ordner', ordnerTeil()); auffrischen('#faecher', faecher()); }
 
 function detail() {
   const m = mm(S.offen); if (!m) return '';
@@ -477,6 +511,10 @@ const TUN = {
     const r = await api('api/doppelt', { modell: +d.i }); await nachladen(); malen();
     sag('Liegt jetzt in „_Duplikate“ im Eingang', () => versuch(async () => { await api('api/doppelt', { zurueck: r.name, ziel: r.ziel }); await nachladen(); malen(); }));
   }),
+  dp: (d) => versuch(async () => {
+    const tun = async (passt) => { info.bestand = await api('api/doppelte', { k: d.k, passt }); DP.d.passt = passt ? [...DP.d.passt, d.k] : DP.d.passt.filter((k) => k !== d.k); einstMalen(); };
+    await tun(!!d.p); sag(d.p ? 'Wird nicht mehr als doppelt gezeigt' : 'Wird wieder angezeigt', () => versuch(() => tun(!d.p)));
+  }),
   post: () => versuch(async () => {
     const L = offenePost();
     for (const [m, neu] of L) await setze(m.i, neu);
@@ -552,6 +590,6 @@ async function takt() {
     } else if (masse && S.teile) { T = await api('api/teile'); }
     lauf();
   } catch (e) { if (!M.length) $('#app').innerHTML = '<p class="laedt">PrintVault ist gerade nicht erreichbar.</p>'; }
-  clearTimeout(takt.u); takt.u = setTimeout(takt, info.liest || !M.length || info.eingang?.laeuft || Date.now() < warten || (info.ki?.jetzt || info.ki?.probe || info.ki?.reihe?.length) && !info.ki.hinweis || info.telegram?.auftraege?.some((a) => ['laedt', 'ablegen', 'geladen'].includes(a.zustand) && !a.grund) ? 3000 : info.teile?.[0] < info.teile?.[1] ? 15000 : 60000);
+  clearTimeout(takt.u); takt.u = setTimeout(takt, info.liest || info.bestand?.sucht || !M.length || info.eingang?.laeuft || Date.now() < warten || (info.ki?.jetzt || info.ki?.probe || info.ki?.reihe?.length) && !info.ki.hinweis || info.telegram?.auftraege?.some((a) => ['laedt', 'ablegen', 'geladen'].includes(a.zustand) && !a.grund) ? 3000 : info.teile?.[0] < info.teile?.[1] ? 15000 : 60000);
 }
 postLesen().then(takt);

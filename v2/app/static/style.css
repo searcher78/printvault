@@ -75,6 +75,7 @@ a.breit{display:grid;place-items:center;text-decoration:none;color:inherit}
 .karte{min-width:0;border-radius:10px;overflow:hidden;background:var(--fl);display:flex;flex-direction:column}
 .karte .vorn{display:flex;gap:12px;padding:14px 14px 0;align-items:center}.karte .vorn .b{flex:none;width:132px}.karte .vorn div{flex:1;min-width:0}.karte .vorn small{display:block;margin-top:4px;overflow-wrap:anywhere}.karte .in>.zwei{margin-top:auto}.karte .in{flex:1;padding:14px;display:flex;flex-direction:column;gap:12px}
 .vergleich{display:flex;flex-direction:column;gap:8px}.vergleich .reihe{text-align:left;width:100%}.vergleich small{overflow-wrap:anywhere}.vergleich summary{min-height:44px;display:flex;align-items:center;cursor:pointer;text-decoration:underline}
+.mehr summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font:600 19px var(--eng)}.mehr .karte{margin-top:14px}.pfad+.pfad,details .pfad{margin-top:10px}
 .karte .kopfz{flex:1;display:flex;flex-direction:column;gap:4px}
 .drei,.zwei{display:grid;gap:6px;grid-template-columns:repeat(2,minmax(0,1fr))}
 .wahl{min-height:44px;padding:0 4px;border-radius:8px;background:var(--fl3);font-weight:500;text-align:center}

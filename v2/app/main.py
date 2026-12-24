@@ -32,6 +32,7 @@ from starlette.requests import ClientDisconnect
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+import bestand
 import ki
 import lernen
 import scan
@@ -55,15 +56,17 @@ CREATE TABLE IF NOT EXISTS modell(id INTEGER PRIMARY KEY AUTOINCREMENT, pfad TEX
 CREATE TABLE IF NOT EXISTS stand(modell INTEGER PRIMARY KEY, j TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS vorschau(datei INTEGER PRIMARY KEY, sig TEXT, ok INT, masse TEXT);
 CREATE TABLE IF NOT EXISTS inhalt(datei INTEGER PRIMARY KEY, sig TEXT, h TEXT);
+CREATE TABLE IF NOT EXISTS voll(datei INTEGER PRIMARY KEY, sig TEXT, h TEXT);
+CREATE TABLE IF NOT EXISTS passt(k TEXT PRIMARY KEY);
 """
 PROBE = 1 << 20
 
 
-def pruefsumme(pfad, groesse):
-    """Prüfsumme des Inhalts. Über 8 MB reichen acht gleichmäßig verteilte Stichproben von je 1 MB."""
+def pruefsumme(pfad, groesse, voll=False):
+    """Prüfsumme des Inhalts. Über 8 MB reichen acht gleichmäßig verteilte Stichproben von je 1 MB, außer mit voll."""
     h = hashlib.blake2b(digest_size=16)
     with open(pfad, "rb") as f:
-        if groesse <= 8 * PROBE:
+        if voll or groesse <= 8 * PROBE:
             while b := f.read(PROBE):
                 h.update(b)
         else:
@@ -92,6 +95,9 @@ class Lager:
         self.ende = False
         self.pakete, self.ids = {}, {}
         self.inhalt = {d: (sig, h) for d, sig, h in self.db.execute("SELECT datei, sig, h FROM inhalt")}
+        self.voll = {d: (sig, h) for d, sig, h in self.db.execute("SELECT datei, sig, h FROM voll")}
+        self.passt = {k for k, in self.db.execute("SELECT k FROM passt")}
+        self.suche, self.sucht, self.gesucht, self._doppelt = threading.Event(), None, 0, (None, None)
         for d, sig, ok, m in self.db.execute("SELECT datei, sig, ok, masse FROM vorschau"):
             self.vorschau[d] = (sig, ok, json.loads(m) if m else None)
         for m, j in self.db.execute("SELECT modell, j FROM stand"):
@@ -147,6 +153,7 @@ class Lager:
             log.exception("Einlesen fehlgeschlagen")
         finally:
             self.liest = False
+            self.suche.set()
 
     def datieren(self, L, D):
         """Modelle ohne Importdatum bekommen den Tag, an dem ihre Dateien auf dieser Platte angelegt wurden."""
@@ -188,6 +195,86 @@ class Lager:
                 with self.sperre:
                     self.inhalt[f] = (sig, h)
                     self.db.execute("INSERT OR REPLACE INTO inhalt VALUES(?,?,?)", (f, sig, h))
+
+    # ---------- Doppeltes im Bestand
+    def durchsuchen(self):
+        """Prüfsummen für alles, was genauso groß ist wie etwas anderes. Große Dateien mit gleicher Stichprobe werden ganz gelesen.
+
+        Läuft neben dem Einlesen her und hört auf, sobald es einen neuen Stand gibt. True, wenn alles verglichen ist.
+        """
+        with self.sperre:
+            D, fs = self.dateien, [v[0] for m in self.modelle.values() for p in m["parts"] for v in p["v"]]
+        sig = lambda f: f"{D[f][1]}-{D[f][2]}"
+
+        def rechnen(L, wo, tabelle, voll):
+            L = [f for f in L if wo.get(f, ("",))[0] != sig(f)]
+            alle, da = sum(D[f][1] if voll else min(D[f][1], 8 * PROBE) for f in L), 0
+            for f in L:
+                if self.ende or self.liest or self.dateien is not D:
+                    return False
+                self.sucht = [int(voll), da, alle]
+                da += D[f][1] if voll else min(D[f][1], 8 * PROBE)
+                try:
+                    h = pruefsumme(os.path.join(FILES, D[f][0]), D[f][1], voll)
+                except OSError as e:
+                    log.info("Kein Vergleich für %s: %s", D[f][0], e)
+                    continue
+                with self.sperre:
+                    if self.liest or self.dateien is not D:
+                        return False
+                    wo[f] = (sig(f), h)
+                    self.db.execute(f"INSERT OR REPLACE INTO {tabelle} VALUES(?,?,?)", (f, sig(f), h))
+            return True
+
+        def mehrfach(L, wert):
+            z = {}
+            for f in L:
+                z.setdefault(wert(f), []).append(f)
+            return [f for k, g in z.items() if k is not None and len(g) > 1 for f in g]
+        gleich_gross = mehrfach(fs, lambda f: D[f][1] or None)
+        if not rechnen(gleich_gross, self.inhalt, "inhalt", False):
+            return False
+        gross = [f for f in gleich_gross if D[f][1] > 8 * PROBE and self.inhalt.get(f, ("",))[0] == sig(f)]
+        return rechnen(mehrfach(gross, lambda f: (D[f][1], self.inhalt[f][1])), self.voll, "voll", True)
+
+    def sucher(self):
+        while not self.ende:
+            self.suche.wait()
+            if self.ende:
+                return
+            self.suche.clear()
+            t = time.time()
+            try:
+                if self.durchsuchen():
+                    self.gesucht = int(time.time())
+                    log.info("Bestand in %.0f s auf Doppeltes geprüft", time.time() - t)
+            except Exception:
+                log.exception("Doppelte suchen")
+            finally:
+                self.sucht = None
+
+    def doppeltes(self):
+        """Ergebnis für die Oberfläche. Was noch unter „Zu klären“ steht, wird dort verglichen."""
+        with self.sperre:
+            stand = (self.version, len(self.inhalt), len(self.voll), self.gesucht)
+            if self._doppelt[0] == stand:
+                return self._doppelt[1]
+            M = {}
+            for m in self.modelle.values():
+                if (self.stand.get(m["i"], {}).get("c") or m["c"]) == "?":
+                    continue
+                M[m["i"]] = L = []
+                for f in [v[0] for p in m["parts"] for v in p["v"]]:
+                    rel, g, t = self.dateien[f]
+                    sig, h = (self.inhalt if g <= 8 * PROBE else self.voll).get(f, ("", None))
+                    L.append((f, rel[len(m["path"]):].lstrip("/") or os.path.basename(rel), g, h if sig == f"{g}-{t}" else None))
+            d = bestand.auswerten(M, {i: self.modelle[i]["seit"] or 0 for i in M})
+            self._doppelt = (stand, d)
+            return d
+
+    def bestand_stand(self):
+        d = self.doppeltes()
+        return dict(sucht=self.sucht, fertig=self.gesucht, offen=sum(x["k"] not in self.passt for x in d["ganz"] + d["kopien"]))
 
     def einordnen(self):
         """Neues im Eingang mit dem vergleichen, was schon einsortiert ist."""
@@ -374,7 +461,7 @@ class Lager:
     def fortschritt(self):
         c = [f for m in self.modelle.values() for f in m["cover"] if self.zeichenbar(f)]
         t = [p["id"] for m in self.modelle.values() for p in m["parts"] if self.zeichenbar(p["id"])]
-        return dict(eingang=E.stand() if E else {"an": False}, telegram=T.stand() if T else {"an": False}, ki=K.stand() if K else {"an": False}, version=self.version, liest=self.liest, zuletzt=self.zuletzt, gesperrt=self.gesperrt[:50], dateien=len(self.dateien),
+        return dict(eingang=E.stand() if E else {"an": False}, telegram=T.stand() if T else {"an": False}, ki=K.stand() if K else {"an": False}, version=self.version, liest=self.liest, zuletzt=self.zuletzt, gesperrt=self.gesperrt[:50], bestand=self.bestand_stand(), dateien=len(self.dateien),
                     cover=[sum(1 for f in c if self.fertig(f)), len(c)], teile=[sum(1 for f in t if self.fertig(f)), len(t)])
 
     def setzen(self, i, neu):
@@ -552,6 +639,30 @@ async def hochladen(req):
     return JSONResponse({"ok": True})
 
 
+def doppelte(req):
+    d = L.doppeltes()
+    return js(req, {**d, "passt": sorted(L.passt & {x["k"] for x in d["ganz"] + d["kopien"]})})
+
+
+async def doppelte_passt(req):
+    """Merken, dass etwas Doppeltes so bleiben soll. An den Dateien ändert sich nichts."""
+    d = await nur_json(req)
+    k = d.get("k")
+    if not isinstance(k, str) or not re.fullmatch(r"m\d+-\d+|k\d+-[0-9a-f]{10}", k):
+        raise HTTPException(400, "Unbekannter Eintrag")
+
+    def merken():
+        with L.sperre:
+            if d.get("passt"):
+                L.passt.add(k)
+                L.db.execute("INSERT OR IGNORE INTO passt VALUES(?)", (k,))
+            else:
+                L.passt.discard(k)
+                L.db.execute("DELETE FROM passt WHERE k=?", (k,))
+    await run_in_threadpool(merken)
+    return js(req, L.bestand_stand())
+
+
 async def telegram_tun(req):
     d = await nur_json(req)
     if not E.an:
@@ -713,6 +824,7 @@ async def leben(app):
     logging.getLogger("httpx2").setLevel(logging.WARNING)
     L = Lager()
     threading.Thread(target=L.arbeiter, daemon=True).start()
+    threading.Thread(target=L.sucher, daemon=True).start()
 
     def neues():
         while L.liest:
@@ -736,6 +848,7 @@ async def leben(app):
     L.ende = E.ende = K.ende = True
     E.los.set()
     K.los.set()
+    L.suche.set()
     with L.neu:
         L.neu.notify_all()
 
@@ -750,6 +863,8 @@ app = Starlette(lifespan=leben, exception_handlers={HTTPException: fehler}, rout
     Route("/api/einlesen", neu_einlesen, methods=["POST"]),
     Route("/api/hochladen", hochladen, methods=["POST"]),
     Route("/api/doppelt", doppelt, methods=["POST"]),
+    Route("/api/doppelte", doppelte),
+    Route("/api/doppelte", doppelte_passt, methods=["POST"]),
     Route("/api/telegram/{was}", telegram_tun, methods=["POST"]),
     Route("/api/ki/{was}", ki_tun, methods=["POST"]),
     Route("/api/paket", paket, methods=["POST"]),
